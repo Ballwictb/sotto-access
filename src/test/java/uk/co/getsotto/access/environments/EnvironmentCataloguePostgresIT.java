@@ -24,6 +24,68 @@ class EnvironmentCataloguePostgresIT {
     private static final String POSTGRES_IMAGE = "postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8";
 
     @Test
+    void cloudPublishesAndRelabelsOnlyWithCurrentExplicitPermissions() throws Exception {
+        try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
+            var actor = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
+            var fixture = catalogueFixture(pg, actor);
+            var connections = fixture.connections();
+            var catalogue = fixture.catalogue();
+            var scope = authorised(fixture.db(), connections, actor, "team");
+            when(scope.ownsEnvironment("env")).thenReturn(true);
+            when(connections.cloudPolicyEnabled()).thenReturn(true);
+            var attempt = connections.requireMember("team", actor).activeAttempt();
+            var allowed = new ConnectionApi.Eligibility(true, true, true, true, true, true);
+            when(connections.eligibility("team", actor, attempt))
+                    .thenReturn(new ConnectionApi.Eligibility(true, true, true, true));
+            assertThat(catalogue.list(actor, "team", 1, "").canPublish()).isFalse();
+            assertThatThrownBy(() -> catalogue.publish(actor, "team", "env", "Development"))
+                    .isInstanceOf(AccessDeniedException.class);
+
+            when(connections.eligibility("team", actor, attempt)).thenReturn(allowed);
+            assertThatThrownBy(() -> catalogue.publish(actor, "team", "foreign", "Development"))
+                    .isInstanceOf(EnvironmentCatalogue.Missing.class);
+            catalogue.publish(actor, "team", "env", "Development");
+            catalogue.publish(actor, "team", "env", "Development");
+            var page = catalogue.list(actor, "team", 1, "");
+            assertThat(page.entries()).containsExactly(new EnvironmentCatalogue.Environment("env", "Development"));
+            assertThat(page.canPublish()).isTrue();
+            assertThat(page.canRelabel()).isTrue();
+            assertThat(page.canUnpublish()).isFalse();
+            var original = catalogue.labelForEdit(actor, "team", "env");
+
+            when(connections.eligibility("team", actor, attempt))
+                    .thenReturn(new ConnectionApi.Eligibility(true, true, true, true, true, false));
+            assertThatThrownBy(() -> catalogue.editLabel(actor, "team", "env", original.version(), "Denied"))
+                    .isInstanceOf(AccessDeniedException.class);
+            when(connections.eligibility("team", actor, attempt))
+                    .thenThrow(new OrganisationConnections.MetadataUnavailable());
+            assertThat(catalogue.list(actor, "team", 1, "").entries()).hasSize(1);
+            assertThat(catalogue.list(actor, "team", 1, "").canRelabel()).isFalse();
+            assertThatThrownBy(() -> catalogue.editLabel(actor, "team", "env", original.version(), "Unavailable"))
+                    .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+
+            doReturn(allowed).when(connections).eligibility("team", actor, attempt);
+            when(scope.role()).thenReturn(ConnectionApi.Role.MEMBER);
+            assertThatThrownBy(() -> catalogue.editLabel(actor, "team", "env", original.version(), "Demoted"))
+                    .isInstanceOf(AccessDeniedException.class);
+            when(scope.role()).thenReturn(ConnectionApi.Role.ADMIN);
+            catalogue.editLabel(actor, "team", "env", original.version(), "Development QA");
+            assertThat(catalogue.labelForEdit(actor, "team", "env").label()).isEqualTo("Development QA");
+            var renamed = catalogue.labelForEdit(actor, "team", "env");
+            doAnswer(call -> {
+                fixture.db().update("""
+                        UPDATE organisation_connections SET active_attempt = ? WHERE issuer = ? AND org_id = 'team'
+                        """, UUID.randomUUID(), actor.issuer());
+                return allowed;
+            }).when(connections).eligibility("team", actor, attempt);
+            assertThatThrownBy(() -> catalogue.editLabel(actor, "team", "env", renamed.version(), "Rotated"))
+                    .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+            assertThat(fixture.db().queryForObject("SELECT label FROM environment_publications", String.class))
+                    .isEqualTo("Development QA");
+        }
+    }
+
+    @Test
     void scopesLabelsAndKeepsConcurrentPublicationIdempotent() throws Exception {
         try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
             var alice = new SottoIdentity("https://sotto.test:8443/integrations/access/oidc", "alice");

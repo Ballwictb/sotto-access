@@ -60,13 +60,19 @@ public class ConnectionApi {
 
     public record Readiness(boolean member, boolean grantPresent, boolean reviewerAvailable) {}
 
-    public record Eligibility(boolean submit, boolean review, boolean readHistory, boolean withdrawOwn) {}
+    public record Eligibility(boolean submit, boolean review, boolean readHistory, boolean withdrawOwn,
+                              boolean publish, boolean relabel) {
+        public Eligibility(boolean submit, boolean review, boolean readHistory, boolean withdrawOwn) {
+            this(submit, review, readHistory, withdrawOwn, false, false);
+        }
+    }
 
     public Eligibility eligibility(String org, String token, String user) throws SottoClient.Failure {
         if (!identifier(user)) throw new IllegalArgumentException("Invalid user identifier");
         var credential = new SottoClient.OrganisationCredential(org, token);
         var data = client.scopedGet(credential, "members/" + user + "/eligibility", JsonNode.class);
-        return new Eligibility(fact(data, "submit"), fact(data, "review"), fact(data, "read_history"), fact(data, "withdraw_own"));
+        return new Eligibility(fact(data, "submit"), fact(data, "review"), fact(data, "read_history"),
+                fact(data, "withdraw_own"), explicitlyAllowed(data, "publish"), explicitlyAllowed(data, "relabel"));
     }
 
     public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }
@@ -140,6 +146,11 @@ public class ConnectionApi {
 
     public static boolean identifier(String value) {
         return value != null && value.matches("[A-Za-z0-9_-]{1,128}");
+    }
+
+    private static boolean explicitlyAllowed(JsonNode data, String field) {
+        var value = data.path(field);
+        return value.isBoolean() && value.asBoolean();
     }
 
     private static boolean fact(JsonNode data, String field) throws SottoClient.Failure {

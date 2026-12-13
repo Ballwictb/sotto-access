@@ -78,7 +78,7 @@ class CloudEligibilityIT {
                 assertThat(other.required("pilot_admitted").asBoolean()).isTrue();
                 assertThat(other.required("connection").asString()).isEqualTo("disconnected");
 
-                // Cloud publication is disabled. Start the workflow with the pilot's existing catalogue.
+                // Seed the catalogue for this request eligibility scenario.
                 var db = app.getBean(JdbcTemplate.class);
                 for (String[] publication : List.of(new String[]{first, "Payments"}, new String[]{second, "Reporting"},
                         new String[]{grantEnvironment, "Releases"})) {

@@ -27,10 +27,10 @@
         <li th:each="entry : ${catalogue.entries}">
             <a th:href="@{${navigation.path('/orgs/{org}/environments/{id}', org, entry.id)}}"
                th:text="|${entry.label} (${entry.id})|"></a>
-            <a th:if="${catalogue.canPublish}"
+            <a th:if="${catalogue.canRelabel}"
                th:href="@{${navigation.path('/orgs/{org}/environments/{id}/edit-label', org, entry.id)}}"
                th:aria-label="|Edit label for ${entry.label} (${entry.id})|">Edit label</a>
-            <a th:if="${catalogue.canPublish}"
+            <a th:if="${catalogue.canUnpublish}"
                th:href="@{${navigation.path('/orgs/{org}/environments/{id}/unpublish', org, entry.id)}}"
                th:aria-label="|Unpublish ${entry.label} (${entry.id})|">Unpublish</a>
         </li>
