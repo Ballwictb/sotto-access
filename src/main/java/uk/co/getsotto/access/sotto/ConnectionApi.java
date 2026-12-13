@@ -61,9 +61,9 @@ public class ConnectionApi {
     public record Readiness(boolean member, boolean grantPresent, boolean reviewerAvailable) {}
 
     public record Eligibility(boolean submit, boolean review, boolean readHistory, boolean withdrawOwn,
-                              boolean publish, boolean relabel) {
+                              boolean publish, boolean relabel, boolean unpublish) {
         public Eligibility(boolean submit, boolean review, boolean readHistory, boolean withdrawOwn) {
-            this(submit, review, readHistory, withdrawOwn, false, false);
+            this(submit, review, readHistory, withdrawOwn, false, false, false);
         }
     }
 
@@ -72,7 +72,8 @@ public class ConnectionApi {
         var credential = new SottoClient.OrganisationCredential(org, token);
         var data = client.scopedGet(credential, "members/" + user + "/eligibility", JsonNode.class);
         return new Eligibility(fact(data, "submit"), fact(data, "review"), fact(data, "read_history"),
-                fact(data, "withdraw_own"), explicitlyAllowed(data, "publish"), explicitlyAllowed(data, "relabel"));
+                fact(data, "withdraw_own"), explicitlyAllowed(data, "publish"), explicitlyAllowed(data, "relabel"),
+                explicitlyAllowed(data, "unpublish"));
     }
 
     public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }

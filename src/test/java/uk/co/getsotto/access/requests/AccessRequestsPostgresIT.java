@@ -578,6 +578,34 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void cloudConfirmationRequiresAnExplicitCurrentUnpublishDecision() throws Failure {
+        var manager = new SottoIdentity(actor.issuer(), "cloud-manager");
+        publicationManager(manager, ConnectionApi.Role.ADMIN);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        when(connections.cloudPolicyEnabled()).thenReturn(true);
+        var allowed = new ConnectionApi.Eligibility(true, true, true, true, true, true, true);
+        when(connections.eligibility(org, manager, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(true, true, true, true, true, true, false));
+        assertThatThrownBy(() -> publication.preview(manager, org, "env")).isInstanceOf(AccessDeniedException.class);
+
+        when(connections.eligibility(org, manager, attempt)).thenReturn(allowed);
+        var preview = publication.preview(manager, org, "env");
+        assertThat(preview.pending()).isOne();
+        when(connections.eligibility(org, manager, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(false, false, true, true));
+        assertThatThrownBy(() -> publication.confirm(manager, org, "env", preview.version()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(db.queryForObject("SELECT published FROM environment_publications WHERE org_id = ?", Boolean.class, org)).isTrue();
+        assertThat(db.queryForObject("SELECT state FROM access_requests WHERE id = ?", String.class, id)).isEqualTo("Pending");
+
+        when(connections.eligibility(org, manager, attempt)).thenReturn(allowed);
+        publication.confirm(manager, org, "env", preview.version());
+        publication.confirm(manager, org, "env", preview.version());
+        assertThat(db.queryForList("SELECT state FROM request_history WHERE request_id = ? ORDER BY id", String.class, id))
+                .containsExactly("Pending", "Closed");
+    }
+
+    @Test
     void unpublicationRequiresCurrentEnvironmentOwnershipEvenAfterPreview() throws Failure {
         var scope = publicationManager(actor, ConnectionApi.Role.OWNER);
         UUID id = requests.submit(actor, org, "env", null).open().id();

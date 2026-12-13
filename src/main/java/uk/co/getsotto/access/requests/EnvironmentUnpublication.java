@@ -33,12 +33,14 @@ class EnvironmentUnpublication {
     private Member manager(SottoIdentity actor, String org, String env) {
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("Publication management requires an admin or owner");
-        if (connections.cloudPolicyEnabled()) throw new AccessDeniedException("Unpublishing is unavailable in the Cloud pilot");
         if (!ConnectionApi.identifier(env)) throw new AccessRequests.Missing();
         try {
             if (!member.scope().ownsEnvironment(env)) throw new AccessRequests.Missing();
         } catch (Failure failure) {
             throw new MetadataUnavailable();
+        }
+        if (connections.cloudPolicyEnabled() && !connections.eligibility(org, actor, member.activeAttempt()).unpublish()) {
+            throw new AccessDeniedException("Your current permissions do not allow unpublishing this environment");
         }
         return member;
     }

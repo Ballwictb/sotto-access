@@ -151,6 +151,7 @@ class SottoClientTest {
         var decision = api.eligibility("team", "test", "alice");
         assertThat(decision.publish()).isTrue();
         assertThat(decision.relabel()).isFalse();
+        assertThat(decision.unpublish()).isTrue();
     }
 
     @Test

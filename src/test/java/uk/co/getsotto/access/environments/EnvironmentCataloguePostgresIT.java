@@ -34,7 +34,7 @@ class EnvironmentCataloguePostgresIT {
             when(scope.ownsEnvironment("env")).thenReturn(true);
             when(connections.cloudPolicyEnabled()).thenReturn(true);
             var attempt = connections.requireMember("team", actor).activeAttempt();
-            var allowed = new ConnectionApi.Eligibility(true, true, true, true, true, true);
+            var allowed = new ConnectionApi.Eligibility(true, true, true, true, true, true, true);
             when(connections.eligibility("team", actor, attempt))
                     .thenReturn(new ConnectionApi.Eligibility(true, true, true, true));
             assertThat(catalogue.list(actor, "team", 1, "").canPublish()).isFalse();
@@ -50,11 +50,11 @@ class EnvironmentCataloguePostgresIT {
             assertThat(page.entries()).containsExactly(new EnvironmentCatalogue.Environment("env", "Development"));
             assertThat(page.canPublish()).isTrue();
             assertThat(page.canRelabel()).isTrue();
-            assertThat(page.canUnpublish()).isFalse();
+            assertThat(page.canUnpublish()).isTrue();
             var original = catalogue.labelForEdit(actor, "team", "env");
 
             when(connections.eligibility("team", actor, attempt))
-                    .thenReturn(new ConnectionApi.Eligibility(true, true, true, true, true, false));
+                    .thenReturn(new ConnectionApi.Eligibility(true, true, true, true, true, false, false));
             assertThatThrownBy(() -> catalogue.editLabel(actor, "team", "env", original.version(), "Denied"))
                     .isInstanceOf(AccessDeniedException.class);
             when(connections.eligibility("team", actor, attempt))

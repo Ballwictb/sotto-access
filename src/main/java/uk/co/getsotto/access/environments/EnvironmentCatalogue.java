@@ -143,7 +143,7 @@ public class EnvironmentCatalogue {
         if (!member.scope().role().isAdminOrOwner()) return Management.NONE;
         if (!connections.cloudPolicyEnabled()) return Management.SELF_HOSTED;
         var policy = connections.eligibility(member.org(), actor, member.activeAttempt());
-        return new Management(policy.publish(), policy.relabel(), false);
+        return new Management(policy.publish(), policy.relabel(), policy.unpublish());
     }
 
     private Management visibleManagement(SottoIdentity actor, Member member) {
