@@ -50,16 +50,34 @@ class PackagedCloudIT {
                 assertThat(connection).isEqualTo(SETUP.resolve("/orgs/" + org + "/connection"));
                 signInAt(memberWeb, member, connection);
 
-                // Model the pilot's existing catalogue while Cloud publication remains disabled.
-                var db = database(pg);
-                db.update("INSERT INTO access.environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, ?, ?)",
-                        FIXTURE.issuer().toString(), org, environment, "Private staging");
-                URI page = SETUP.resolve("/orgs/" + org + "/environments/" + environment);
+                URI catalogue = SETUP.resolve("/orgs/" + org + "/environments");
+                var empty = signInAt(ownerWeb, owner, catalogue);
+                assertThat(empty.body()).contains("No published environments", "Publish environment");
+                String ownerToken = csrf(empty.body());
+                URI page = URI.create(catalogue + "/" + environment);
+                URI editor = URI.create(page + "/edit-label");
+                var published = publish(ownerWeb, catalogue, ownerToken, environment, "Private staging");
+                assertThat(published.statusCode()).isEqualTo(303);
+                assertThat(publish(ownerWeb, catalogue, ownerToken, environment, "Private staging").statusCode()).isEqualTo(303);
+                assertThat(request(ownerWeb, catalogue, null).body())
+                        .containsOnlyOnce("Private staging (" + environment + ")</a>")
+                        .contains(editor.getPath()).doesNotContain(page.getPath() + "/unpublish");
+                assertThat(request(memberWeb, editor, null).statusCode()).isEqualTo(403);
                 String token = csrf(request(memberWeb, page, null).body());
                 var submitted = submit(memberWeb, URI.create(page + "/requests"), token, "private handover");
                 assertThat(submitted.statusCode()).isEqualTo(303);
                 URI detail = SETUP.resolve(location(submitted));
                 assertThat(request(memberWeb, detail, null).body()).contains("private handover", "<dd>Pending</dd>");
+
+                var edit = request(ownerWeb, editor, null);
+                assertThat(edit.statusCode()).isEqualTo(200);
+                var version = java.util.regex.Pattern.compile("name=\"version\" value=\"([0-9]+)\"").matcher(edit.body());
+                assertThat(version.find()).isTrue();
+                var renamed = postForm(ownerWeb, editor,
+                        "version=" + version.group(1) + "&label=" + encode("Development") + "&_csrf=" + encode(csrf(edit.body())));
+                assertThat(renamed.statusCode()).isEqualTo(303);
+                assertThat(request(memberWeb, page, null).body()).contains("<h1>Development</h1>");
+                assertThat(request(memberWeb, detail, null).body()).contains("<h1>Private staging</h1>");
 
                 issuer.setCoverageEnd(member.identity().userId(), 1);
                 var export = request(memberWeb, detail, null);

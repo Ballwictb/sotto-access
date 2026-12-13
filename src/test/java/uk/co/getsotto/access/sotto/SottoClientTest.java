@@ -142,6 +142,18 @@ class SottoClientTest {
     }
 
     @Test
+    void permitsOnlyExplicitBooleanCatalogueDecisions() throws Exception {
+        var api = new ConnectionApi(client);
+        respond(200, """
+                {"submit":true,"review":true,"read_history":true,"withdraw_own":true,
+                 "publish":true,"relabel":"true","unpublish":true}
+                """, null);
+        var decision = api.eligibility("team", "test", "alice");
+        assertThat(decision.publish()).isTrue();
+        assertThat(decision.relabel()).isFalse();
+    }
+
+    @Test
     void bindsReadinessToTheMemberAndRequiresEveryFact() throws Exception {
         var api = new ConnectionApi(client);
         String ready = "{\"environment_belongs\":true,\"member\":true,\"grant_present\":false,\"reviewer_available\":false}";

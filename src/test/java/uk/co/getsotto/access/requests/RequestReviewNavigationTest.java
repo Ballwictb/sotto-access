@@ -404,7 +404,7 @@ class RequestReviewNavigationTest {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
         var entries = List.of(new EnvironmentCatalogue.Environment("env", "Payments + staging"));
-        var result = new EnvironmentCatalogue.Page(entries, true, false, true);
+        var result = new EnvironmentCatalogue.Page(entries, true, true, true, false, true);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(owner, ORG, Map.of(2, result), "Payments + staging"));
         when(unpublication.preview(owner, ORG, "env"))
@@ -476,7 +476,7 @@ class RequestReviewNavigationTest {
         var catalogue = "/orgs/" + ORG + "/environments";
         var preview = catalogue + "/env/unpublish?page=" + cataloguePage;
         var remaining = new EnvironmentCatalogue.Page(
-                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), true, false, true);
+                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), true, true, true, false, true);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(owner, ORG, Map.of(cataloguePage, remaining)));
         when(unpublication.preview(owner, ORG, "env")).thenThrow(new AccessRequests.Missing());
@@ -499,7 +499,7 @@ class RequestReviewNavigationTest {
         var encodedSearch = "q=Payments%20%2B%20staging";
         var preview = catalogue + "/env/unpublish?page=" + cataloguePage + "&" + encodedSearch;
         var publishedAgain = new EnvironmentCatalogue.Page(
-                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), true, false, true);
+                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), true, true, true, false, true);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(owner, ORG, Map.of(cataloguePage, publishedAgain), search));
         when(unpublication.preview(owner, ORG, "env")).thenReturn(
@@ -755,7 +755,7 @@ class RequestReviewNavigationTest {
         var catalogue = "/orgs/" + ORG + "/environments";
         var entries = List.of(new EnvironmentCatalogue.Environment("payments-live", "Payments"),
                 new EnvironmentCatalogue.Environment("payments-test", "Payments"));
-        var firstPage = new EnvironmentCatalogue.Page(entries, false, false, false);
+        var firstPage = new EnvironmentCatalogue.Page(entries, false, false, false, false, false);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(member, ORG, Map.of(1, firstPage)));
 
@@ -774,9 +774,9 @@ class RequestReviewNavigationTest {
         var member = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
         var firstPage = new EnvironmentCatalogue.Page(
-                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), false, true, false);
+                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), false, false, false, true, false);
         var secondPage = new EnvironmentCatalogue.Page(
-                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), false, false, false);
+                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), false, false, false, false, false);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(member, ORG, Map.of(1, firstPage, 2, secondPage)));
         when(requests.inspect(member, ORG, "env")).thenReturn(requestableEnvironment(null));
@@ -796,7 +796,7 @@ class RequestReviewNavigationTest {
         var member = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
         var filtered = new EnvironmentCatalogue.Page(
-                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), false, false, false);
+                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), false, false, false, false, false);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(member, ORG, Map.of(2, filtered), "Payments + staging"));
 
@@ -856,7 +856,7 @@ class RequestReviewNavigationTest {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
         var pageQuery = cataloguePage > 1 ? "?page=" + cataloguePage : "";
-        var origin = new EnvironmentCatalogue.Page(List.of(), true, false, true);
+        var origin = new EnvironmentCatalogue.Page(List.of(), true, true, true, false, true);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(owner, ORG, Map.of(1, origin, 2, origin)));
         when(requests.inspect(owner, ORG, "env")).thenReturn(requestableEnvironment(null));
@@ -896,7 +896,7 @@ class RequestReviewNavigationTest {
         var member = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
         var cataloguePage = new EnvironmentCatalogue.Page(
-                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), false, false, false);
+                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), false, false, false, false, false);
         mvc = views(new RequestController(requests, unpublication),
                 CatalogueViewFixture.controller(member, ORG, Map.of(2, cataloguePage)));
         var reason = "Check the staging deployment";

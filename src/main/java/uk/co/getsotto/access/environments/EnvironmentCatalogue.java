@@ -30,7 +30,12 @@ public class EnvironmentCatalogue {
     }
 
     public record Environment(String id, String label) {}
-    public record Page(List<Environment> entries, boolean canPublish, boolean hasNext, boolean reviewer) {}
+    public record Page(List<Environment> entries, boolean canPublish, boolean canRelabel, boolean canUnpublish,
+                       boolean hasNext, boolean reviewer) {}
+    private record Management(boolean publish, boolean relabel, boolean unpublish) {
+        private static final Management NONE = new Management(false, false, false);
+        private static final Management SELF_HOSTED = new Management(true, true, true);
+    }
     record PublishedLabel(String label, long version) {}
     static final class Missing extends RuntimeException {}
     static final class StaleEdit extends RuntimeException {
@@ -74,16 +79,17 @@ public class EnvironmentCatalogue {
         for (Environment environment : rows.stream().limit(PAGE_SIZE).toList()) {
             if (member.scope().ownsEnvironment(environment.id())) visible.add(environment);
         }
-        // Ownership checks can outlive a purge or rotation. Recheck the same connection after the final response.
+        Management management = visibleManagement(actor, member);
+        // Ownership and policy checks can outlive a purge or rotation.
         return transaction.execute(tx -> {
             connections.lockActive(member);
-            boolean reviewer = member.scope().role().isAdminOrOwner();
-            return new Page(List.copyOf(visible), !connections.cloudPolicyEnabled() && reviewer, rows.size() > PAGE_SIZE, reviewer);
+            return new Page(List.copyOf(visible), management.publish(), management.relabel(), management.unpublish(),
+                    rows.size() > PAGE_SIZE, member.scope().role().isAdminOrOwner());
         });
     }
 
     String publish(SottoIdentity actor, String org, String suppliedEnvironment, String suppliedLabel) throws Failure {
-        Member member = publicationManager(actor, org);
+        Member member = publicationManager(actor, org, true);
         String environment = publicationEnvironment(member, suppliedEnvironment);
         String label = validateLabel(suppliedLabel);
         requireEnvironmentOwnership(member, environment);
@@ -110,7 +116,7 @@ public class EnvironmentCatalogue {
     }
 
     PublishedLabel labelForEdit(SottoIdentity actor, String org, String environment) throws Failure {
-        Member member = publicationManager(actor, org);
+        Member member = publicationManager(actor, org, false);
         requireEnvironmentOwnership(member, environment);
         return transaction.execute(tx -> {
             connections.lockActive(member);
@@ -119,7 +125,7 @@ public class EnvironmentCatalogue {
     }
 
     void editLabel(SottoIdentity actor, String org, String environment, long version, String suppliedLabel) throws Failure {
-        Member member = publicationManager(actor, org);
+        Member member = publicationManager(actor, org, false);
         requireEnvironmentOwnership(member, environment);
         String label = validateLabel(suppliedLabel);
         transaction.executeWithoutResult(tx -> {
@@ -133,10 +139,27 @@ public class EnvironmentCatalogue {
         });
     }
 
-    private Member publicationManager(SottoIdentity actor, String org) {
-        if (connections.cloudPolicyEnabled()) throw new AccessDeniedException("Publishing is unavailable in the Cloud pilot");
+    private Management management(SottoIdentity actor, Member member) {
+        if (!member.scope().role().isAdminOrOwner()) return Management.NONE;
+        if (!connections.cloudPolicyEnabled()) return Management.SELF_HOSTED;
+        var policy = connections.eligibility(member.org(), actor, member.activeAttempt());
+        return new Management(policy.publish(), policy.relabel(), false);
+    }
+
+    private Management visibleManagement(SottoIdentity actor, Member member) {
+        try {
+            return management(actor, member);
+        } catch (OrganisationConnections.MetadataUnavailable unavailable) {
+            return Management.NONE;
+        }
+    }
+
+    private Member publicationManager(SottoIdentity actor, String org, boolean publishing) {
         Member member = connections.requireMember(org, actor);
-        if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");
+        var permissions = management(actor, member);
+        if (!(publishing ? permissions.publish() : permissions.relabel())) {
+            throw new AccessDeniedException("Your current permissions do not allow this catalogue action");
+        }
         return member;
     }
 
