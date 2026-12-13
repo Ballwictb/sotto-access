@@ -99,7 +99,7 @@ class PackagedCloudIT {
                     .withEnv("ACCESS_CLOUD_POLICY_ENABLED", "true")) {
                 app.start();
                 waitForAccess(api);
-                scenario.verifyRecovery(requests);
+                scenario.verifyRecovery(requests, database(pg));
             }
         }
     }

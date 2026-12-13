@@ -252,7 +252,7 @@ class CloudEligibilityIT {
             assertThatThrownBy(() -> request(api, SETUP, null)).isInstanceOf(ConnectException.class);
             scenario.grantAcrossRestart(requests);
             try (var app = startCloud(pg, keys)) {
-                scenario.verifyRecovery(requests);
+                scenario.verifyRecovery(requests, app.getBean(JdbcTemplate.class));
             }
         }
     }

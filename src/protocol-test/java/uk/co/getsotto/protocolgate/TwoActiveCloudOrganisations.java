@@ -61,21 +61,12 @@ final class TwoActiveCloudOrganisations {
         for (Tenant tenant : tenants) {
             awaitEntry(tenant, 404);
             connect(tenant);
-            // Model the existing pilot catalogue only after this owner's handoff is confirmed.
-            db.update("INSERT INTO access.environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, ?, ?)",
-                    FIXTURE.issuer().toString(), tenant.org(), tenant.environment(), LABEL);
+            publish(db, tenant);
         }
 
         var requests = new ArrayList<Workflow>();
         for (Tenant tenant : tenants) {
-            try (var web = browser()) {
-                URI environment = tenant.path("/environments/" + tenant.environment());
-                var page = signInAt(web, tenant.requester(), environment);
-                assertThat(page.body()).contains(LABEL);
-                var submitted = submit(web, URI.create(environment + "/requests"), csrf(page.body()), tenant.reason());
-                assertThat(submitted.statusCode()).isEqualTo(303);
-                requests.add(new Workflow(tenant, SETUP.resolve(location(submitted))));
-            }
+            requests.add(requestAccess(tenant));
         }
 
         Workflow first = requests.getFirst();
@@ -87,15 +78,32 @@ final class TwoActiveCloudOrganisations {
             assertCatalogue(web, first.tenant(), second.tenant());
             assertCatalogue(web, second.tenant(), first.tenant());
             approve(web, first, second);
+            approve(web, second, first);
             assertQueue(web, first.tenant().path("/reviews/awaiting-grant"), first, second);
+            assertQueue(web, second.tenant().path("/reviews/awaiting-grant"), second, first);
             grant(first.tenant());
             assertFulfilled(web, first, second);
-            approve(web, second, first);
-            assertQueue(web, second.tenant().path("/reviews/awaiting-grant"), second, first);
         }
         assertIsolated(first, second);
         assertIsolated(second, first);
         return List.copyOf(requests);
+    }
+
+    private static void publish(JdbcTemplate db, Tenant tenant) {
+        // Model the existing pilot catalogue only after the owner's handoff is confirmed.
+        db.update("INSERT INTO access.environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, ?, ?)",
+                FIXTURE.issuer().toString(), tenant.org(), tenant.environment(), LABEL);
+    }
+
+    private static Workflow requestAccess(Tenant tenant) throws Exception {
+        try (var web = browser()) {
+            URI environment = tenant.path("/environments/" + tenant.environment());
+            var page = signInAt(web, tenant.requester(), environment);
+            assertThat(page.body()).contains(LABEL);
+            var submitted = submit(web, URI.create(environment + "/requests"), csrf(page.body()), tenant.reason());
+            assertThat(submitted.statusCode()).isEqualTo(303);
+            return new Workflow(tenant, SETUP.resolve(location(submitted)));
+        }
     }
 
     void grantAcrossRestart(List<Workflow> requests) throws Exception {
@@ -112,7 +120,7 @@ final class TwoActiveCloudOrganisations {
         assertGrant(tenant);
     }
 
-    void verifyRecovery(List<Workflow> requests) throws Exception {
+    void verifyRecovery(List<Workflow> requests, JdbcTemplate db) throws Exception {
         Workflow paused = requests.getFirst();
         Workflow survivor = requests.getLast();
         try (var web = browser()) {
@@ -126,6 +134,14 @@ final class TwoActiveCloudOrganisations {
             Tenant tenant = paused.tenant();
             call(api, SOTTO.resolve(API + tenant.org() + "/connection"), "DELETE", tenant.owner().cookie(), null, 204);
             assertFulfilled(web, survivor, paused);
+            Tenant connected = survivor.tenant();
+            var extra = new Tenant(connected.owner(), connected.requester(), connected.org(),
+                    createEnvironment(api, connected.owner(), connected.org()),
+                    "New request while the other organisation is disconnected", connected.grant());
+            publish(db, extra);
+            Workflow newRequest = requestAccess(extra);
+            approve(web, newRequest, paused);
+            assertQueue(web, extra.path("/reviews/awaiting-grant"), newRequest, paused);
             admitBoth();
             awaitEntry(tenant, 404);
             connect(tenant);
