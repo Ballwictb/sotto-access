@@ -149,7 +149,10 @@ class AccessRequests {
             // A new statement sees the concurrent winner after its transaction commits.
             return open(target);
         }
-        db.update("INSERT INTO request_history (request_id, state, actor_id) VALUES (?, 'Pending', ?)", id, target.requester());
+        db.update("""
+                INSERT INTO request_history (request_id, state, actor_id, recorded_at)
+                VALUES (?, 'Pending', ?, clock_timestamp())
+                """, id, target.requester());
         return new Open(id, "Pending");
     }
 

@@ -12,6 +12,7 @@
                completedPath=@{/orgs/{org}/my-requests/completed(org=${org})},
                listPath=${completed ? completedPath : openPath}">
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
+    <a th:href="@{/orgs/{org}/notifications(org=${org})}">Notifications</a>
     <h1>My requests</h1>
     <nav aria-label="Request status">
         <a th:href="${openPath}" th:aria-current="${completed ? null : 'page'}">Open</a>
