@@ -274,7 +274,7 @@ class RequestController {
         response.setStatus(status);
         model.addAttribute("heading", heading);
         if (org != null && (QUEUE.equals(route) || NEXT_REVIEW.equals(route) || AWAITING_GRANT.equals(route))) {
-            model.addAttribute("org", String.valueOf(org));
+            model.addAttribute("queueOrg", String.valueOf(org));
         }
         model.addAttribute("message", message);
         return "catalogue-message";
