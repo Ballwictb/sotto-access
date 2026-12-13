@@ -23,7 +23,14 @@
             <button type="submit" name="enabled" th:value="${!inbox.enabled}"
                     th:text="${inbox.enabled ? 'Turn off notifications' : 'Turn on notifications'}"></button>
         </form>
-        <p th:if="${inbox.enabled and inbox.notices.isEmpty()}">No notifications on this page.</p>
+        <section th:if="${inbox.grantDigest != null}" th:object="${inbox.grantDigest}">
+            <h2>Grants awaiting follow-up</h2>
+            <p><time th:datetime="*{day}" th:text="*{#temporals.format(day, 'd MMM uuuu')}"></time> UTC</p>
+            <p th:text="*{count == 1 ? 'One overdue approval is awaiting a grant.' : count + ' overdue approvals are awaiting grants.'}"></p>
+            <p>Ask a Sotto environment key holder to grant access.</p>
+            <a th:href="@{/orgs/{org}/reviews/awaiting-grant(org=${org})}">Open Awaiting grant</a>
+        </section>
+        <p th:if="${inbox.enabled and inbox.notices.isEmpty() and inbox.grantDigest == null}">No notifications on this page.</p>
         <label th:unless="${inbox.notices.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
         <ul th:unless="${inbox.notices.isEmpty()}">
             <li th:each="notice : ${inbox.notices}">

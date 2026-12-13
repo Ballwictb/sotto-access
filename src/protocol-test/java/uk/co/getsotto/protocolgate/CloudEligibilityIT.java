@@ -120,6 +120,13 @@ class CloudEligibilityIT {
                 assertThat(decisions.body()).contains("Your request was approved", approved.getPath())
                         .doesNotContain("private handover", "Payments");
                 assertThat(request(reviewerWeb, inbox, null).body()).doesNotContain(approved.getPath());
+                await().atMost(Duration.ofSeconds(25)).untilAsserted(() -> {
+                    var digest = request(reviewerWeb, inbox, null);
+                    assertThat(digest.body()).containsOnlyOnce("Grants awaiting follow-up")
+                            .contains("One overdue approval is awaiting a grant.", awaitingGrant.getPath())
+                            .doesNotContain("private handover");
+                    assertThat(request(memberWeb, inbox, null).body()).doesNotContain("Grants awaiting follow-up");
+                });
                 assertThat(request(reviewerWeb, approved, null).body()).contains(
                         "Awaiting grant in Sotto", "href=\"" + nextReview.getPath() + "\">Review next pending request</a>");
                 try (var grantWeb = browser(); var fresh = browser()) {
@@ -294,7 +301,7 @@ class CloudEligibilityIT {
 
     private static ConfigurableApplicationContext startCloud(PostgreSQLContainer pg, Path keys)
             throws Exception {
-        return start(pg, keys, "sotto_access", true, "access.reconciliation.interval=1s");
+        return start(pg, keys, "sotto_access", true, "access.reconciliation.interval=10s", "access.grant-reminders.initial-wait=0s");
     }
 
     private static void enableInBrowser(HttpClient api, HttpClient browser, Owner owner, String org) throws Exception {

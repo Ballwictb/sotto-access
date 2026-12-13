@@ -117,6 +117,7 @@ class OrganisationPurgePostgresIT {
     @Test
     void waitingForRestoreSuppressesSetupAndPurgeAndSurvivesFailedRelease() throws Exception {
         UUID request = seed(issuer, "waiting");
+        db.update("UPDATE access_requests SET grant_absent_attempt = ? WHERE id = ?", UUID.randomUUID(), request);
         db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ? AND org_id = 'waiting'", issuer);
         seed(issuer, "unaffected");
         db.update("DELETE FROM connection_attempts WHERE issuer = ? AND org_id = 'unaffected'", issuer);
@@ -155,6 +156,8 @@ class OrganisationPurgePostgresIT {
         assertThat(db.queryForObject("SELECT credential IS NULL AND next_lifecycle_check IS NOT NULL FROM available_organisation_connections WHERE issuer = ? AND org_id = 'waiting'", Boolean.class, issuer)).isTrue();
         assertThat(db.queryForList("SELECT org_id FROM notification_preferences WHERE issuer = ?", String.class, issuer))
                 .containsExactly("unaffected");
+        assertThat(db.queryForObject("SELECT grant_absent_attempt IS NULL FROM access_requests WHERE id = ?",
+                Boolean.class, request)).isTrue();
         verify(retention, times(2)).expireRestored("waiting");
     }
 

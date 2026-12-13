@@ -105,10 +105,87 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void grantDigestCoalescesOverdueApprovalsAndRequiresFreshEvidenceAndReviewAccess() throws Exception {
+        Instant threshold = Instant.parse("2090-02-02T00:00:00Z");
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        var role = authorise(reviewer, ConnectionApi.Role.ADMIN);
+        var before = reminders(threshold.minusSeconds(1), true);
+        var at = reminders(threshold, true);
+        var next = reminders(threshold.plusSeconds(60), true);
+        before.setEnabled(reviewer, org, true);
+        before.setEnabled(actor, org, true);
+        UUID first = datedRequest("Approved", threshold.minus(Duration.ofHours(24)));
+        UUID second = datedRequest("Approved", threshold.minus(Duration.ofHours(24)));
+        UUID pending = datedRequest("Pending", threshold.minus(Duration.ofHours(48)));
+        var absent = new GrantCheck(attempt, ABSENT);
+        when(connections.checkGrant(eq(org), eq("env"), anyString())).thenReturn(absent);
+        assertThat(at.inbox(reviewer, org, 1).grantDigest()).isNull();
+        worker(threshold.minusSeconds(1)).checkDue();
+
+        assertThat(before.inbox(reviewer, org, 1).grantDigest()).isNull();
+        var digest = new RequestNotifications.GrantDigest(java.time.LocalDate.of(2090, 2, 2), 2);
+        assertThat(at.inbox(reviewer, org, 1).grantDigest()).isEqualTo(digest);
+        assertThat(at.inbox(reviewer, org, 1).grantDigest()).isEqualTo(digest);
+        assertThat(at.inbox(reviewer, org, 2).grantDigest()).isNull();
+        assertThat(at.inbox(actor, org, 1).grantDigest()).isNull();
+        assertThat(reminders(threshold, false).inbox(reviewer, org, 1).grantDigest()).isNull();
+        assertThat(next.inbox(reviewer, org, 1).grantDigest()).isNull();
+
+        when(role.role()).thenReturn(ConnectionApi.Role.MEMBER);
+        assertThat(at.inbox(reviewer, org, 1).grantDigest()).isNull();
+        when(role.role()).thenReturn(ConnectionApi.Role.ADMIN);
+        when(connections.cloudPolicyEnabled()).thenReturn(true);
+        when(connections.eligibility(org, reviewer, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(false, false, true, true));
+        assertThat(at.inbox(reviewer, org, 1).grantDigest()).isNull();
+        when(connections.eligibility(org, reviewer, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(true, true, true, true));
+
+        when(connections.checkGrant(org, "env", first.toString())).thenReturn(new GrantCheck(attempt, GRANTED));
+        when(connections.checkGrant(org, "env", second.toString()))
+                .thenThrow(new OrganisationConnections.MetadataUnavailable());
+        worker(threshold.plusSeconds(60)).checkDue();
+        assertThat(next.inbox(reviewer, org, 1).grantDigest()).isNull();
+        assertThat(db.queryForObject("SELECT state FROM access_requests WHERE id = ?", String.class, first))
+                .isEqualTo("Fulfilled");
+        assertThat(db.queryForObject("SELECT state FROM access_requests WHERE id = ?", String.class, pending))
+                .isEqualTo("Pending");
+        doReturn(absent).when(connections).checkGrant(org, "env", second.toString());
+        worker(threshold.plusSeconds(120)).checkDue();
+        var refreshed = reminders(threshold.plusSeconds(120), true);
+        assertThat(refreshed.inbox(reviewer, org, 1).grantDigest().count()).isOne();
+        refreshed.setEnabled(reviewer, org, false);
+        assertThat(refreshed.inbox(reviewer, org, 1).grantDigest()).isNull();
+    }
+
+    private RequestNotifications reminders(Instant now, boolean enabled) {
+        return new RequestNotifications(connections, db, tx, Clock.fixed(now, ZoneOffset.UTC), enabled, Duration.ofHours(24));
+    }
+
+    @Test
+    void reviewerStillSeesOrdinaryNoticesWhenTheDigestQueryFails() {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        var notifications = reminders(Instant.now(), true);
+        notifications.setEnabled(reviewer, org, true);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+
+        db.execute("ALTER TABLE access_requests RENAME COLUMN grant_absent_attempt TO unavailable");
+        try {
+            var inbox = notifications.inbox(reviewer, org, 1);
+            assertThat(inbox.enabled()).isTrue();
+            assertThat(inbox.grantDigest()).isNull();
+            assertThat(inbox.notices()).extracting(RequestNotifications.Notice::request).containsExactly(id);
+        } finally {
+            db.execute("ALTER TABLE access_requests RENAME COLUMN unavailable TO grant_absent_attempt");
+        }
+    }
+
+    @Test
     void reviewerSeesRequestCreatedAfterOptInEvenIfSubmissionTransactionStartedEarlier() {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         authorise(reviewer, ConnectionApi.Role.ADMIN);
-        var inbox = new RequestNotifications(connections, db, tx);
+        var inbox = new RequestNotifications(connections, db, tx, Clock.systemUTC(), true, Duration.ofHours(24));
         var independent = new TransactionTemplate(tx.getTransactionManager());
         independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         UUID id = tx.execute(status -> {
@@ -124,7 +201,7 @@ class AccessRequestsPostgresIT {
     void notificationsUseOnlyCommittedEventsAndCurrentRecipientPermissions() {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         var role = authorise(reviewer, ConnectionApi.Role.ADMIN);
-        var inbox = new RequestNotifications(connections, db, tx);
+        var inbox = new RequestNotifications(connections, db, tx, Clock.systemUTC(), true, Duration.ofHours(24));
         assertThat(inbox.inbox(reviewer, org, 1).enabled()).isFalse();
         inbox.setEnabled(reviewer, org, true);
         inbox.setEnabled(actor, org, true);

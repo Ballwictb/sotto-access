@@ -22,6 +22,7 @@ function sessionStorage() {
 
 function requestTimeView(storage = sessionStorage()) {
     const times = instants.map((dateTime, index) => ({ dateTime, textContent: utc[index] }));
+    const digestDay = { dateTime: "2026-12-09", textContent: "9 Dec 2026" };
     let timeZone = "America/Los_Angeles";
     let change;
     let pageShow;
@@ -47,7 +48,7 @@ function requestTimeView(storage = sessionStorage()) {
             },
             querySelectorAll(selector) {
                 assert.equal(selector, "main time[datetime]");
-                return times;
+                return [...times, digestDay];
             }
         },
         window: {
@@ -72,6 +73,7 @@ function requestTimeView(storage = sessionStorage()) {
         control,
         toggle,
         times,
+        digestDay,
         text: () => times.map((time) => time.textContent),
         setTimeZone(value) {
             timeZone = value;
@@ -139,4 +141,11 @@ test("a reader can still switch times on the current page with storage blocked",
     assert.deepEqual(view.text(), local);
     view.chooseLocalTime(false);
     assert.deepEqual(view.text(), utc);
+});
+
+test("the UTC digest day stays fixed when notices switch to local time", () => {
+    const view = requestTimeView();
+    view.chooseLocalTime(true);
+    assert.deepEqual(view.text(), local);
+    assert.equal(view.digestDay.textContent, "9 Dec 2026");
 });

@@ -38,7 +38,7 @@ class RequestReconciliation {
         this.interval = interval;
     }
 
-    private record Claim(UUID id, String org, String env, String requester, Instant due, Timestamp nextCheck) {}
+    private record Claim(UUID id, String org, String env, String requester, Instant due, Timestamp nextCheck, boolean approved) {}
 
     @Scheduled(fixedDelay = 5000, initialDelay = 5000)
     void checkDue() {
@@ -54,7 +54,11 @@ class RequestReconciliation {
             if (delay.compareTo(oldest) > 0) oldest = delay;
             try {
                 var check = connections.checkGrant(claim.org(), claim.env(), claim.requester());
-                if (check.status() != GrantStatus.ABSENT) record(claim, check);
+                if (check.status() == GrantStatus.ABSENT) {
+                    if (claim.approved()) recordMissingGrant(claim, check);
+                } else {
+                    record(claim, check);
+                }
             } catch (OrganisationConnections.MetadataUnavailable | AccessDeniedException failure) {
                 unavailable++;
             }
@@ -74,11 +78,22 @@ class RequestReconciliation {
                         AND r.next_check_at <= ?
                     ORDER BY r.next_check_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
                 )
-                UPDATE access_requests r SET next_check_at = ? FROM due WHERE r.id = due.id
-                RETURNING r.id, r.org_id, r.env_id, r.requester_id, due.next_check_at, r.next_check_at
+                UPDATE access_requests r SET next_check_at = ?, grant_absent_attempt = NULL FROM due WHERE r.id = due.id
+                RETURNING r.id, r.org_id, r.env_id, r.requester_id, due.next_check_at, r.next_check_at, r.state = 'Approved'
                 """, rs -> rs.next() ? new Claim(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getTimestamp(6)) : null,
+                        rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getTimestamp(6), rs.getBoolean(7)) : null,
                 issuer, Timestamp.from(cutoff), Timestamp.from(clock.instant().plus(interval)));
+    }
+
+    private void recordMissingGrant(Claim claim, GrantCheck check) {
+        db.update("""
+                WITH active AS (
+                    SELECT 1 FROM available_organisation_connections
+                    WHERE issuer = ? AND org_id = ? AND active_attempt = ? FOR SHARE
+                )
+                UPDATE access_requests SET grant_absent_attempt = ?
+                WHERE id = ? AND next_check_at = ? AND state = 'Approved' AND EXISTS (SELECT FROM active)
+                """, issuer, claim.org(), check.activeAttempt(), check.activeAttempt(), claim.id(), claim.nextCheck());
     }
 
     private void record(Claim claim, GrantCheck check) {

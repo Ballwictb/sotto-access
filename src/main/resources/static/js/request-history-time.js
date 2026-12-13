@@ -13,7 +13,9 @@ try {
     };
     const localTimeFormat = () => new Intl.DateTimeFormat("en-GB", formatOptions);
     const initialFormat = localTimeFormat();
-    const displays = Array.from(document.querySelectorAll("main time[datetime]"), (element) => {
+    const timestampElements = Array.from(document.querySelectorAll("main time[datetime]"))
+        .filter((element) => !/^\d{4}-\d{2}-\d{2}$/.test(element.dateTime));
+    const displays = timestampElements.map((element) => {
         // Instant can include more fractional digits than the browser Date format.
         const instant = new Date(element.dateTime.replace(/(\.\d{3})\d+Z$/, "$1Z"));
         initialFormat.format(instant);
