@@ -46,7 +46,7 @@ class OrganisationRestoreIT {
             var source = database(pg, "sotto_access");
             seed(source, removed, 1, "Deleted catalogue");
             seed(source, survivor, 257, "Surviving catalogue");
-            UUID archivedAttempt = activeAttempt(source, survivor);
+            ConnectionBinding archivedBinding = connectionBinding(source, survivor);
             seed(source, unknown, 1, "Pending catalogue");
             seed(source, disconnected, 1, "Disconnected catalogue");
             source.update("UPDATE connection_attempts SET retry_at = 'epoch' WHERE org_id = ?", unknown);
@@ -118,12 +118,13 @@ class OrganisationRestoreIT {
                 assertThat(count(db, "access_requests", survivor)).isOne();
                 assertThat(db.queryForList("SELECT label FROM environment_publications WHERE org_id = ?", String.class, survivor))
                         .containsExactly("Surviving catalogue");
-                assertThat(activeAttempt(db, survivor)).isEqualTo(archivedAttempt);
+                assertThat(connectionBinding(db, survivor)).isEqualTo(archivedBinding);
                 assertThat(db.queryForObject("SELECT reason FROM access_requests WHERE org_id = ?", String.class, survivor)).isEqualTo("recent");
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(UNAVAILABLE);
                 var refreshed = connections.stage(handoff(browser, owner, survivor, "rotate"));
                 assertThat(connections.resume(refreshed)).isEqualTo(ACTIVE);
-                assertThat(activeAttempt(db, survivor)).isEqualTo(refreshed.id()).isNotEqualTo(archivedAttempt);
+                assertThat(connectionBinding(db, survivor).attempt()).isEqualTo(refreshed.id())
+                        .isNotEqualTo(archivedBinding.attempt());
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(ACTIVE);
                 assertThat(connections.forMember(survivor, otherOwner.identity())).isEqualTo(FORBIDDEN);
                 assertThat(count(db, "available_organisation_connections", unknown)).isZero();
@@ -172,10 +173,16 @@ class OrganisationRestoreIT {
         return db.queryForObject("SELECT count(*) FROM " + table + " WHERE org_id = ?", Integer.class, org);
     }
 
-    private static UUID activeAttempt(JdbcTemplate db, String org) {
-        UUID id = db.queryForObject("SELECT active_attempt FROM organisation_connections WHERE org_id = ?", UUID.class, org);
-        assertThat(id).isNotNull();
-        return id;
+    private record ConnectionBinding(UUID attempt, UUID connection, String keyId, String credentialDigest) {}
+
+    private static ConnectionBinding connectionBinding(JdbcTemplate db, String org) {
+        return db.queryForObject("""
+                SELECT active_attempt, connection_id, key_id, encode(sha256(credential), 'hex') AS credential_digest
+                FROM organisation_connections
+                WHERE issuer = ? AND org_id = ? AND active_attempt IS NOT NULL
+                """, (row, index) -> new ConnectionBinding(
+                row.getObject("active_attempt", UUID.class), row.getObject("connection_id", UUID.class),
+                row.getString("key_id"), row.getString("credential_digest")), FIXTURE.issuer().toString(), org);
     }
 
     private static void seed(JdbcTemplate db, String org, int expired, String label) {
