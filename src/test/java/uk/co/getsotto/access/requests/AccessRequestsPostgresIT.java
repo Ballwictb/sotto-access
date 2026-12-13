@@ -105,6 +105,75 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void ownRequestsRespectActorOrganisationConnectionAndCloudHistoryPolicy() {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        UUID own = requests.submit(actor, org, "env", "private reason").open().id();
+        String otherOrg = UUID.randomUUID().toString();
+        UUID otherAttempt = UUID.randomUUID();
+        db.update("""
+                INSERT INTO organisation_connections (issuer, org_id, active_attempt, connection_id, key_id, credential)
+                VALUES (?, ?, ?, ?, 'test', decode('00','hex'))
+                """, actor.issuer(), otherOrg, otherAttempt, UUID.randomUUID());
+        db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, 'env', 'Payments')",
+                actor.issuer(), otherOrg);
+        var otherMember = new OrganisationConnections.Member(actor.issuer(), otherOrg, otherAttempt, authorise(actor, ConnectionApi.Role.MEMBER));
+        when(connections.requireMember(otherOrg, actor)).thenReturn(otherMember);
+        when(connections.readiness(otherOrg, actor, "env")).thenReturn(new OrganisationConnections.ReadinessCheck(otherAttempt,
+                Optional.of(new ConnectionApi.Readiness(true, false, true))));
+        UUID other = requests.submit(actor, otherOrg, "env", "other organisation").open().id();
+        assertThat(requests.ownRequests(actor, otherOrg, 1, false).entries())
+                .extracting(AccessRequests.OwnEntry::id).containsExactly(other);
+
+        assertThat(requests.ownRequests(reviewer, org, 1, false).entries()).isEmpty();
+        assertThat(requests.ownRequests(actor, org, 1, false).entries())
+                .extracting(AccessRequests.OwnEntry::id).containsExactly(own);
+        requests.act(reviewer, own, DECLINE, null);
+        assertThat(requests.ownRequests(actor, org, 1, false).entries()).isEmpty();
+        assertThat(requests.ownRequests(actor, org, 1, true).entries())
+                .extracting(AccessRequests.OwnEntry::id).containsExactly(own);
+        assertThat(requests.ownRequests(actor, org, 2, true).entries()).isEmpty();
+        db.update("UPDATE organisation_connections SET active_attempt = ? WHERE issuer = ? AND org_id = ?",
+                UUID.randomUUID(), actor.issuer(), org);
+        assertThat(requests.ownRequests(actor, org, 1, true).entries()).isEmpty();
+        db.update("UPDATE organisation_connections SET active_attempt = ? WHERE issuer = ? AND org_id = ?",
+                attempt, actor.issuer(), org);
+
+
+        when(connections.cloudPolicyEnabled()).thenReturn(true);
+        when(connections.eligibility(org, actor, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(false, false, true, true));
+        assertThat(requests.ownRequests(actor, org, 1, true).entries()).hasSize(1);
+        when(connections.eligibility(org, actor, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(false, false, false, false));
+        assertThatThrownBy(() -> requests.ownRequests(actor, org, 1, true))
+                .isInstanceOf(AccessRequests.EligibilityDenied.class);
+    }
+
+    @Test
+    void completedPagesKeepStableOrderWhenSubmissionTimesAndLabelsTie() {
+        Instant now = Instant.parse("2026-10-01T12:00:00Z");
+        Instant recent = now.minus(Duration.ofDays(30));
+        for (int i = 0; i < 13; i++) datedRequest("Declined", recent);
+        UUID expired = datedRequest("Declined", now.minus(Duration.ofDays(90)));
+        db.update("UPDATE access_requests SET requester_id = ? WHERE issuer = ? AND org_id = ?",
+                actor.userId(), actor.issuer(), org);
+        var retention = new RequestRetention(db, Clock.fixed(now, ZoneOffset.UTC), actor.issuer(),
+                Duration.ofDays(90), true);
+        retention.expire();
+
+        var first = requests.ownRequests(actor, org, 1, true);
+        var second = requests.ownRequests(actor, org, 2, true);
+        assertThat(first.hasNext()).isTrue();
+        assertThat(second.hasNext()).isFalse();
+        assertThat(first.entries()).hasSize(12).doesNotContainAnyElementsOf(second.entries());
+        assertThat(second.entries()).hasSize(1);
+        assertThat(java.util.stream.Stream.concat(first.entries().stream(), second.entries().stream())
+                .map(AccessRequests.OwnEntry::id)).doesNotContain(expired);
+        assertThat(requests.ownRequests(actor, org, 3, true).entries()).isEmpty();
+    }
+
+    @Test
     void cloudChangesApplyBeforeReadingHistoryOrRecordingAnotherAction() throws Exception {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         authorise(reviewer, ConnectionApi.Role.ADMIN);

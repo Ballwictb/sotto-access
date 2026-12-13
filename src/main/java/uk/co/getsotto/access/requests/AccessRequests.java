@@ -48,6 +48,8 @@ class AccessRequests {
     }
     record QueueEntry(UUID id, String label, String requester, Instant submittedAt, Instant approvedAt) {}
     record QueuePage(List<QueueEntry> entries, boolean hasNext, boolean reviewAllowed) {}
+    record OwnEntry(UUID id, String label, String environment, String state, Instant submittedAt) {}
+    record OwnPage(List<OwnEntry> entries, boolean hasNext) {}
     private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
     private record Reference(String org, String env, String requester, String state) {}
 
@@ -237,6 +239,27 @@ class AccessRequests {
                 },
                 member.issuer(), member.org(), member.activeAttempt(), state, actor.userId(), pageSize + 1, (page - 1L) * pageSize);
         return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize, policy.review());
+    }
+
+    OwnPage ownRequests(SottoIdentity actor, String org, int page, boolean completed) {
+        Member member = connections.requireMember(org, actor);
+        requireEligibility(eligibility(actor, org, member.activeAttempt()).readHistory());
+        final int pageSize = 12;
+        var rows = db.query("""
+                SELECT r.id, r.label, r.env_id, r.state, submission.recorded_at
+                FROM access_requests r
+                JOIN available_organisation_connections c USING (issuer, org_id)
+                JOIN LATERAL (
+                    SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1
+                ) submission ON true
+                WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.requester_id = ?
+                  AND (r.state NOT IN ('Pending', 'Approved')) = ?
+                ORDER BY submission.recorded_at DESC, r.id DESC LIMIT ? OFFSET ?
+                """, (rs, i) -> new OwnEntry(rs.getObject(1, UUID.class), rs.getString(2),
+                        rs.getString(3), rs.getString(4), rs.getTimestamp(5).toInstant()),
+                member.issuer(), member.org(), member.activeAttempt(), actor.userId(), completed,
+                pageSize + 1, (page - 1L) * pageSize);
+        return new OwnPage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize);
     }
 
     private Viewer viewer(SottoIdentity actor, Reference ref, boolean mine) {

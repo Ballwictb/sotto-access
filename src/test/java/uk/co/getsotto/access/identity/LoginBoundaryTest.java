@@ -23,6 +23,14 @@ class LoginBoundaryTest {
     private static final String REQUEST = "/requests/12345678-1234-1234-1234-123456789abc";
 
     @Test
+    void permitsLocalMyRequestsReturnsWithPagination() {
+        assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests")).isTrue();
+        assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests/completed?page=2")).isTrue();
+        assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests/completed?page=0")).isFalse();
+        assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests/other")).isFalse();
+    }
+
+    @Test
     void signInCarriesTheAwaitingGrantPageOnRequestHistoryOnly() throws Exception {
         var request = new MockHttpServletRequest("GET", REQUEST);
         request.addParameter("awaitingGrantPage", "2");

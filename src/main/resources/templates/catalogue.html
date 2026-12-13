@@ -10,6 +10,7 @@
 <main>
     <a th:href="@{/orgs/{org}/connection(org=${org})}">Organisation connection</a>
     <h1>Requestable environments</h1>
+    <a th:href="@{/orgs/{org}/my-requests(org=${org})}">My requests</a>
     <p th:if="${unpublished}" role="status">Environment unpublished. All outstanding requests have been closed.</p>
     <p th:if="${catalogue.reviewer}"><a th:href="@{/orgs/{org}/reviews(org=${org})}">Review queue</a></p>
     <form method="get" th:action="@{/orgs/{org}/environments(org=${org})}">
