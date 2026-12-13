@@ -285,6 +285,8 @@ class RequestController {
     private String message(HttpServletRequest request, HttpServletResponse response, Model model,
             int status, String message) {
         var route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        var vars = (Map<?, ?>) request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+        var org = vars == null ? null : vars.get("org");
         var heading = switch (route) {
             case MY_REQUESTS, MY_COMPLETED -> "My requests";
             case QUEUE, NEXT_REVIEW -> "Review queue";
@@ -295,6 +297,9 @@ class RequestController {
         };
         response.setStatus(status);
         model.addAttribute("heading", heading);
+        if (org != null && (QUEUE.equals(route) || NEXT_REVIEW.equals(route) || AWAITING_GRANT.equals(route))) {
+            model.addAttribute("queueOrg", String.valueOf(org));
+        }
         model.addAttribute("message", message);
         return "catalogue-message";
     }
