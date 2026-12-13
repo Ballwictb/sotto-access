@@ -32,17 +32,30 @@ class NotificationController {
     ModelAndView inbox(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        return new ModelAndView("notifications", Map.of(
-                "inbox", notifications.inbox(actor, org, page), "org", org, "page", page));
+        try {
+            return new ModelAndView("notifications", Map.of(
+                    "inbox", notifications.inbox(actor, org, page), "org", org, "page", page));
+        } catch (AccessDeniedException | AccessRequests.EligibilityDenied denied) {
+            return optOutOnly(org, HttpStatus.FORBIDDEN, "You do not have permission to view these notifications.");
+        } catch (MetadataUnavailable unavailable) {
+            return optOutOnly(org, HttpStatus.SERVICE_UNAVAILABLE, "Notifications are temporarily unavailable.");
+        }
     }
 
     @PostMapping(path = NOTIFICATIONS, consumes = "application/x-www-form-urlencoded")
-    RedirectView preference(@PathVariable String org, @RequestParam boolean enabled,
+    ModelAndView preference(@PathVariable String org, @RequestParam boolean enabled,
             @AuthenticationPrincipal SottoIdentity actor) {
         notifications.setEnabled(actor, org, enabled);
+        if (!enabled) {
+            return message(HttpStatus.OK, "In-app notifications are off for this organisation.");
+        }
         var redirect = new RedirectView(NOTIFICATIONS, true);
         redirect.setStatusCode(HttpStatus.SEE_OTHER);
-        return redirect;
+        return new ModelAndView(redirect);
+    }
+
+    private static ModelAndView optOutOnly(String org, HttpStatus status, String message) {
+        return new ModelAndView("notifications", Map.of("org", org, "problem", message), status);
     }
 
     @ExceptionHandler({AccessDeniedException.class, AccessRequests.EligibilityDenied.class})

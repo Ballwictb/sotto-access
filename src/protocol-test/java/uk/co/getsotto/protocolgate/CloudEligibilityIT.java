@@ -192,6 +192,13 @@ class CloudEligibilityIT {
                 var expired = request(memberWeb, approved, null);
                 assertThat(expired.statusCode()).isEqualTo(403);
                 assertThat(expired.body()).doesNotContain("private handover", "Payments", "Withdrawn");
+                var optOut = request(memberWeb, inbox, null);
+                assertThat(optOut.statusCode()).isEqualTo(403);
+                assertThat(optOut.body()).contains("Turn off notifications").doesNotContain(approved.getPath());
+                var disabled = postForm(memberWeb, inbox, "enabled=false&_csrf=" + encode(csrf(optOut.body())));
+                assertThat(disabled.statusCode()).isEqualTo(200);
+                assertThat(disabled.body()).contains("In-app notifications are off");
+
                 assertThat(action(memberWeb, pending, memberToken, "withdraw").statusCode()).isEqualTo(403);
 
                 String reviewerId = reviewer.identity().userId();

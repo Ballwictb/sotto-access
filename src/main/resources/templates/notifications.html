@@ -5,31 +5,39 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Notifications · Sotto Access</title>
     <link rel="stylesheet" href="/css/access.css">
-    <script th:unless="${inbox.notices.isEmpty()}" src="/js/request-history-time.js" defer></script>
+    <script th:if="${inbox != null and !inbox.notices.isEmpty()}" src="/js/request-history-time.js" defer></script>
 </head>
 <body>
 <main th:with="inboxPath=@{/orgs/{org}/notifications(org=${org})}">
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
     <h1>Notifications</h1>
-    <p th:text="${inbox.enabled ? 'In-app notifications are on for this organisation.' : 'In-app notifications are off for this organisation.'}"></p>
-    <form method="post" th:action="${inboxPath}">
-        <button type="submit" name="enabled" th:value="${!inbox.enabled}"
-                th:text="${inbox.enabled ? 'Turn off notifications' : 'Turn on notifications'}"></button>
-    </form>
-    <p th:if="${inbox.enabled and inbox.notices.isEmpty()}">No notifications on this page.</p>
-    <label th:unless="${inbox.notices.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
-    <ul th:unless="${inbox.notices.isEmpty()}">
-        <li th:each="notice : ${inbox.notices}">
-            <a th:href="@{/requests/{id}(id=${notice.request})}"
-               th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></a>
-            · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
-        </li>
-    </ul>
-    <nav aria-label="Notification pages" th:if="${inbox.enabled and (page > 1 or inbox.hasNext)}">
-        <a th:if="${page > 1}" th:href="@{${inboxPath}(page=${page - 1})}">Previous page</a>
-        <span th:text="|Page ${page}|"></span>
-        <a th:if="${inbox.hasNext}" th:href="@{${inboxPath}(page=${page + 1})}">Next page</a>
-    </nav>
+    <section th:if="${problem != null}">
+        <p th:text="${problem}"></p>
+        <form method="post" th:action="${inboxPath}">
+            <button type="submit" name="enabled" value="false">Turn off notifications</button>
+        </form>
+    </section>
+    <th:block th:if="${inbox != null}">
+        <p th:text="${inbox.enabled ? 'In-app notifications are on for this organisation.' : 'In-app notifications are off for this organisation.'}"></p>
+        <form method="post" th:action="${inboxPath}">
+            <button type="submit" name="enabled" th:value="${!inbox.enabled}"
+                    th:text="${inbox.enabled ? 'Turn off notifications' : 'Turn on notifications'}"></button>
+        </form>
+        <p th:if="${inbox.enabled and inbox.notices.isEmpty()}">No notifications on this page.</p>
+        <label th:unless="${inbox.notices.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
+        <ul th:unless="${inbox.notices.isEmpty()}">
+            <li th:each="notice : ${inbox.notices}">
+                <a th:href="@{/requests/{id}(id=${notice.request})}"
+                   th:text="${notice.state == 'Pending' ? 'New request to review' : (notice.state == 'Approved' ? 'Your request was approved' : 'Your request was declined')}"></a>
+                · <time th:datetime="${notice.at}" th:text="${#temporals.format(notice.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+            </li>
+        </ul>
+        <nav aria-label="Notification pages" th:if="${inbox.enabled and (page > 1 or inbox.hasNext)}">
+            <a th:if="${page > 1}" th:href="@{${inboxPath}(page=${page - 1})}">Previous page</a>
+            <span th:text="|Page ${page}|"></span>
+            <a th:if="${inbox.hasNext}" th:href="@{${inboxPath}(page=${page + 1})}">Next page</a>
+        </nav>
+    </th:block>
 </main>
 </body>
 </html>

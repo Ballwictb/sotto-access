@@ -64,18 +64,19 @@ class RequestNotifications {
     }
 
     void setEnabled(SottoIdentity actor, String org, boolean enabled) {
+        if (!enabled) {
+            // Consent withdrawal only deletes the signed-in actor's setting. It needs no upstream lookup.
+            db.update("DELETE FROM notification_preferences WHERE issuer = ? AND org_id = ? AND user_id = ?",
+                    actor.issuer(), org, actor.userId());
+            return;
+        }
         var member = viewer(actor, org).member();
         transaction.executeWithoutResult(tx -> {
             connections.lockActive(member);
-            if (enabled) {
-                db.update("""
-                        INSERT INTO notification_preferences (issuer, org_id, user_id) VALUES (?, ?, ?)
-                        ON CONFLICT DO NOTHING
-                        """, member.issuer(), member.org(), actor.userId());
-            } else {
-                db.update("DELETE FROM notification_preferences WHERE issuer = ? AND org_id = ? AND user_id = ?",
-                        member.issuer(), member.org(), actor.userId());
-            }
+            db.update("""
+                    INSERT INTO notification_preferences (issuer, org_id, user_id) VALUES (?, ?, ?)
+                    ON CONFLICT DO NOTHING
+                    """, member.issuer(), member.org(), actor.userId());
         });
     }
 

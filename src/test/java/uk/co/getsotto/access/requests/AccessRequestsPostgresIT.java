@@ -155,8 +155,9 @@ class AccessRequestsPostgresIT {
         when(connections.eligibility(org, actor, attempt))
                 .thenReturn(new ConnectionApi.Eligibility(false, false, false, false));
         assertThatThrownBy(() -> inbox.inbox(actor, org, 1)).isInstanceOf(AccessRequests.EligibilityDenied.class);
-        when(connections.eligibility(org, actor, attempt)).thenReturn(export);
         inbox.setEnabled(actor, org, false);
+        when(connections.eligibility(org, actor, attempt)).thenReturn(export);
+        assertThat(inbox.inbox(actor, org, 1).enabled()).isFalse();
         assertThat(inbox.inbox(actor, org, 1).notices()).isEmpty();
         inbox.setEnabled(actor, org, true);
         assertThat(inbox.inbox(actor, org, 1).notices()).isEmpty();
