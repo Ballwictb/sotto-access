@@ -34,6 +34,8 @@ jobs:
       - run: ./mvnw --batch-mode --no-transfer-progress verify
       - name: Verify browser scripts
         run: node --test src/test/js/*.test.mjs
+      - name: Verify release tag check
+        run: scripts/check-release-tag.test.sh
       - name: Verify release-image cleanup
         run: scripts/test-check-release-image
       - name: Verify Cloud candidate export
