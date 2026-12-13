@@ -245,7 +245,7 @@ history and withdraw their own open requests. Reviews and new submissions
 require collaboration eligibility. When a policy check is unavailable, Access
 returns a retry message without showing request data.
 
-On a compatible Sotto issuer, current owners and admins with Paid or renewal-recovery eligibility can publish an environment from its Sotto link or ID and edit its label. An issuer that omits either decision keeps the corresponding action disabled. Cloud unpublication is unavailable. [Cloud protocol gate](docs/protocol-gate.md#cloud-request-policy) · [Managed pilot operations](docs/cloud-pilot-operations.md)
+On a compatible Sotto issuer, current owners and admins with Paid or renewal-recovery eligibility can publish an environment from its Sotto link or ID, edit its label and unpublish after previewing the pending and approved requests that will close. An issuer that omits a decision keeps the corresponding action disabled. Unpublication preserves request history and existing Sotto grants. [Cloud protocol gate](docs/protocol-gate.md#cloud-request-policy) · [Managed pilot operations](docs/cloud-pilot-operations.md)
 
 ## Licence
 
