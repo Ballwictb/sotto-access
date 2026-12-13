@@ -32,6 +32,7 @@ class RequestController {
     private static final String CATALOGUE = "/orgs/{org}/environments";
     private static final String ENVIRONMENT = CATALOGUE + "/{environment}";
     private static final String UNPUBLISH = ENVIRONMENT + "/unpublish";
+    private static final String DASHBOARD = "/orgs/{org}/dashboard";
     private static final String MY_REQUESTS = "/orgs/{org}/my-requests";
     private static final String MY_COMPLETED = MY_REQUESTS + "/completed";
     private static final String QUEUE = "/orgs/{org}/reviews";
@@ -153,6 +154,13 @@ class RequestController {
         model.addAttribute("page", page);
         model.addAttribute("navigation", navigation);
         return "published-environment";
+    }
+
+    @GetMapping(DASHBOARD)
+    String dashboard(@PathVariable String org, @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        model.addAttribute("dashboard", requests.dashboard(actor, org));
+        model.addAttribute("org", org);
+        return "organisation-dashboard";
     }
 
     @GetMapping(MY_REQUESTS)
@@ -288,6 +296,7 @@ class RequestController {
         var vars = (Map<?, ?>) request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
         var org = vars == null ? null : vars.get("org");
         var heading = switch (route) {
+            case DASHBOARD -> "Organisation dashboard";
             case MY_REQUESTS, MY_COMPLETED -> "My requests";
             case QUEUE, NEXT_REVIEW -> "Review queue";
             case AWAITING_GRANT -> "Awaiting grant";

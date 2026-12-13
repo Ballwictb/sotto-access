@@ -30,7 +30,7 @@ final class LoginBoundary extends OncePerRequestFilter {
             SEARCH_RETURN_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
     private static final Pattern AWAITING_GRANT_RETURN = Pattern.compile(REQUEST_PATH + "[?]" + AWAITING_GRANT_PAGE + "=" + PAGE_NUMBER);
-    private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|reviews/next)");
+    private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|dashboard|reviews/next)");
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + ORGANISATION
                     + "(?:reviews(?:/awaiting-grant)?|my-requests(?:/completed)?|notifications|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label))?)?))"

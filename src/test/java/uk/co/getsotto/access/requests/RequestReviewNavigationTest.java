@@ -89,6 +89,23 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void dashboardLinksToExistingWorkflowPagesAndHidesReviewerSectionsWhenPaused() throws Exception {
+        var reviewer = signIn("reviewer");
+        var own = new AccessRequests.Outstanding(1, 0);
+        when(requests.dashboard(reviewer, ORG)).thenReturn(
+                new AccessRequests.Dashboard(own, new AccessRequests.Outstanding(2, 1),
+                        List.of(new AccessRequests.Activity(id, "Development", "Fulfilled", Instant.EPOCH)), false),
+                new AccessRequests.Dashboard(own, null, List.of(), true));
+        String dashboard = "/orgs/" + ORG + "/dashboard";
+        var page = mvc.perform(get(dashboard)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("Organisation " + ORG, "href=\"" + QUEUE + "\"",
+                "href=\"" + AWAITING_GRANT + "\"", "href=\"" + history + "\"",
+                "Review queue (2 pending)", "Grant confirmed", "UTC", "Open My requests (1 pending, 0 awaiting grant)");
+        var paused = mvc.perform(get(dashboard)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(paused).contains("Reviews paused", "Open My requests").doesNotContain("Review queue", "Recent request activity");
+    }
+
+    @Test
     void requesterCanFindADeclinedRequestAfterLosingItsLink() throws Exception {
         var requester = signIn("requester");
         var entry = new AccessRequests.OwnEntry(id, "Development", "env-two", "Declined", Instant.EPOCH);

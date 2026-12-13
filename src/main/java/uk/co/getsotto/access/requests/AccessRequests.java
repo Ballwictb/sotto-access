@@ -19,6 +19,13 @@ import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class AccessRequests {
     private static final Eligibility SELF_HOSTED = new Eligibility(true, true, true, true);
+    private static final String SCOPED_REQUESTS = """
+            FROM access_requests r JOIN available_organisation_connections c USING (issuer, org_id)
+            """;
+    private static final String ORGANISATION_SCOPE = "r.issuer = ? AND r.org_id = ? AND c.active_attempt = ?";
+    private static final String OWN_REQUEST = "r.requester_id = ?";
+    private static final String OTHER_REQUEST = "r.requester_id <> ?";
+    private static final String OPEN_REQUEST = "r.state IN ('Pending', 'Approved')";
     private final OrganisationConnections connections;
     private final JdbcTemplate db;
     private final TransactionTemplate transaction;
@@ -50,6 +57,9 @@ class AccessRequests {
     record QueuePage(List<QueueEntry> entries, boolean hasNext, boolean reviewAllowed) {}
     record OwnEntry(UUID id, String label, String environment, String state, Instant submittedAt) {}
     record OwnPage(List<OwnEntry> entries, boolean hasNext) {}
+    record Outstanding(long pending, long awaitingGrant) {}
+    record Activity(UUID request, String label, String state, Instant at) {}
+    record Dashboard(Outstanding own, Outstanding review, List<Activity> activity, boolean reviewPaused) {}
     private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
     private record Reference(String org, String env, String requester, String state) {}
 
@@ -230,10 +240,10 @@ class AccessRequests {
                            SELECT recorded_at FROM request_history WHERE request_id = r.id AND state = 'Approved'
                            ORDER BY id DESC LIMIT 1
                        ) END
-                FROM access_requests r
-                JOIN available_organisation_connections c USING (issuer, org_id)
+                """ + SCOPED_REQUESTS + """
                 JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
-                WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.state = ? AND r.requester_id <> ?
+                WHERE
+                """ + ORGANISATION_SCOPE + " AND r.state = ? AND " + OTHER_REQUEST + "\n" + """
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
                 """, (rs, i) -> {
                     var approval = rs.getTimestamp(5);
@@ -250,19 +260,55 @@ class AccessRequests {
         final int pageSize = 12;
         var rows = db.query("""
                 SELECT r.id, r.label, r.env_id, r.state, submission.recorded_at
-                FROM access_requests r
-                JOIN available_organisation_connections c USING (issuer, org_id)
+                """ + SCOPED_REQUESTS + """
                 JOIN LATERAL (
                     SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1
                 ) submission ON true
-                WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.requester_id = ?
-                  AND (r.state NOT IN ('Pending', 'Approved')) = ?
+                WHERE
+                """ + ORGANISATION_SCOPE + " AND " + OWN_REQUEST
+                + " AND (" + OPEN_REQUEST + ") <> ?\n" + """
                 ORDER BY submission.recorded_at DESC, r.id DESC LIMIT ? OFFSET ?
                 """, (rs, i) -> new OwnEntry(rs.getObject(1, UUID.class), rs.getString(2),
                         rs.getString(3), rs.getString(4), rs.getTimestamp(5).toInstant()),
                 member.issuer(), member.org(), member.activeAttempt(), actor.userId(), completed,
                 pageSize + 1, (page - 1L) * pageSize);
         return new OwnPage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize);
+    }
+
+    Dashboard dashboard(SottoIdentity actor, String org) {
+        Member member = connections.requireMember(org, actor);
+        var policy = eligibility(actor, org, member.activeAttempt());
+        requireEligibility(policy.readHistory());
+        boolean reviewerRole = member.scope().role().isAdminOrOwner();
+        boolean canReview = reviewerRole && policy.review();
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            var own = outstanding(member, actor.userId(), OWN_REQUEST);
+            if (!canReview) return new Dashboard(own, null, List.of(), reviewerRole);
+
+            var review = outstanding(member, actor.userId(), OTHER_REQUEST);
+            var activity = db.query("""
+                    SELECT r.id, r.label, h.state, h.recorded_at
+                    """ + SCOPED_REQUESTS + """
+                    JOIN request_history h ON h.request_id = r.id
+                    WHERE
+                    """ + ORGANISATION_SCOPE + "\n" + """
+                    ORDER BY h.recorded_at DESC, h.id DESC LIMIT 8
+                    """, (rs, i) -> new Activity(rs.getObject(1, UUID.class), rs.getString(2),
+                            rs.getString(3), rs.getTimestamp(4).toInstant()),
+                    member.issuer(), member.org(), member.activeAttempt());
+            return new Dashboard(own, review, activity, false);
+        });
+    }
+
+    private Outstanding outstanding(Member member, String user, String relationship) {
+        return db.queryForObject("""
+                SELECT count(*) FILTER (WHERE r.state = 'Pending'), count(*) FILTER (WHERE r.state = 'Approved')
+                """ + SCOPED_REQUESTS + "WHERE " + ORGANISATION_SCOPE + " AND " + relationship
+                + " AND " + OPEN_REQUEST + "\n" + """
+                AND EXISTS (SELECT 1 FROM request_history WHERE request_id = r.id)
+                """, (rs, i) -> new Outstanding(rs.getLong(1), rs.getLong(2)),
+                member.issuer(), member.org(), member.activeAttempt(), user);
     }
 
     private Viewer viewer(SottoIdentity actor, Reference ref, boolean mine) {

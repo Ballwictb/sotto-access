@@ -118,7 +118,7 @@ class SottoLogin {
                         "/orgs/{org}/environments", "/orgs/{org}/environments/{env}", "/orgs/{org}/environments/{env}/unpublish",
                         "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/reviews", "/orgs/{org}/reviews/next",
                         "/orgs/{org}/reviews/awaiting-grant", "/orgs/{org}/my-requests",
-                        "/orgs/{org}/my-requests/completed", "/orgs/{org}/notifications", "/requests/{id}").authenticated()
+                        "/orgs/{org}/my-requests/completed", "/orgs/{org}/dashboard", "/orgs/{org}/notifications", "/requests/{id}").authenticated()
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/orgs/{org}/environments",
                         "/orgs/{org}/environments/{env}/requests", "/orgs/{org}/environments/{env}/unpublish",
                         "/orgs/{org}/environments/{env}/edit-label", "/orgs/{org}/notifications", "/requests/{id}/actions").authenticated());

@@ -86,6 +86,17 @@ class PackagedCloudIT {
                 assertThat(action(ownerWeb, detail, ownerToken, "approve").statusCode()).isEqualTo(303);
                 String adminToken = csrf(signInAt(adminWeb, admin, page).body());
                 URI pending = requestAccess(adminWeb, page, adminToken);
+                URI dashboard = SETUP.resolve("/orgs/" + org + "/dashboard");
+                try (var fresh = browser()) {
+                    var mine = signInAt(fresh, member, dashboard);
+                    assertThat(mine.body()).contains("Open My requests (0 pending, 1 awaiting grant)")
+                            .doesNotContain("Review queue", "Recent request activity", "Private staging");
+                }
+                var overview = request(adminWeb, dashboard, null);
+                assertThat(overview.body()).contains("Open My requests (1 pending, 0 awaiting grant)",
+                        "Review queue (0 pending)", "Awaiting grant (1)", "Recent request activity", detail.getPath())
+                        .doesNotContain("private handover");
+
                 var preview = request(adminWeb, unpublish, null);
                 assertThat(preview.statusCode()).isEqualTo(200);
                 assertThat(preview.body()).contains("Unpublish Development?", "<dt>Pending requests</dt><dd>1</dd>",
@@ -97,6 +108,8 @@ class PackagedCloudIT {
                 assertThat(request(adminWeb, pending, null).body()).contains("<dd>Pending</dd>");
                 assertThat(request(memberWeb, detail, null).body()).contains("<dd>Approved</dd>");
                 issuer.setCoverageEnd(admin.identity().userId(), 1);
+                assertThat(request(adminWeb, dashboard, null).body()).contains("Reviews paused", "Open My requests")
+                        .doesNotContain("Review queue", "Recent request activity");
                 assertThat(postForm(adminWeb, unpublish, confirm).statusCode()).isEqualTo(403);
                 assertThat(request(ownerWeb, catalogue, null).body()).contains(page.getPath());
                 assertThat(request(memberWeb, detail, null).body()).contains("<dd>Approved</dd>");

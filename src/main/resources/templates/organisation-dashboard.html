@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Organisation dashboard · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Organisation dashboard</h1>
+    <p th:text="|Organisation ${org}|"></p>
+    <a th:href="@{/orgs/{org}/environments(org=${org})}">Browse requestable environments</a>
+
+    <section>
+        <h2>My requests</h2>
+        <p th:if="${dashboard.own.pending == 0 and dashboard.own.awaitingGrant == 0}">
+            You have no open requests. Browse the catalogue to request access.
+        </p>
+        <a th:href="@{/orgs/{org}/my-requests(org=${org})}"
+           th:text="|Open My requests (${dashboard.own.pending} pending, ${dashboard.own.awaitingGrant} awaiting grant)|"></a>
+        <p th:if="${dashboard.own.awaitingGrant > 0}">A Sotto environment key holder still needs to grant access.</p>
+    </section>
+
+    <section th:if="${dashboard.reviewPaused}">
+        <h2>Reviews paused</h2>
+        <p>Review work is unavailable with your current organisation access. You can still open My requests.</p>
+    </section>
+
+    <th:block th:if="${dashboard.review != null}">
+        <section>
+            <h2>Review work</h2>
+            <p th:if="${dashboard.review.pending == 0 and dashboard.review.awaitingGrant == 0}">
+                There are no requests to review or grants to follow up.
+            </p>
+            <ul>
+                <li><a th:href="@{/orgs/{org}/reviews(org=${org})}"
+                       th:text="|Review queue (${dashboard.review.pending} pending)|"></a></li>
+                <li><a th:href="@{/orgs/{org}/reviews/awaiting-grant(org=${org})}"
+                       th:text="|Awaiting grant (${dashboard.review.awaitingGrant})|"></a></li>
+            </ul>
+        </section>
+
+        <section>
+            <h2>Recent request activity</h2>
+            <p th:if="${dashboard.activity.isEmpty()}">No retained request activity.</p>
+            <ul th:unless="${dashboard.activity.isEmpty()}">
+                <li th:each="event : ${dashboard.activity}">
+                    <a th:href="@{/requests/{id}(id=${event.request})}" th:text="${event.label}"></a>
+                    · <th:block th:switch="${event.state}">
+                        <span th:case="'Pending'">Requested</span>
+                        <span th:case="'Approved'">Approved · awaiting grant at this point</span>
+                        <span th:case="'Fulfilled'">Grant confirmed</span>
+                        <span th:case="*" th:text="${event.state}"></span>
+                    </th:block>
+                    · <time th:datetime="${event.at}"
+                            th:text="${#temporals.format(event.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+                </li>
+            </ul>
+        </section>
+    </th:block>
+</main>
+</body>
+</html>

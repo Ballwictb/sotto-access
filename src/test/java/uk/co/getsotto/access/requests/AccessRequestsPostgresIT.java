@@ -33,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.environments.CatalogueViewFixture;
 import uk.co.getsotto.access.identity.SottoIdentity;
+import uk.co.getsotto.access.organisations.OrganisationConnectionFixture;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.GrantCheck;
 import uk.co.getsotto.access.sotto.ConnectionApi;
@@ -286,6 +287,80 @@ class AccessRequestsPostgresIT {
                 .thenReturn(new ConnectionApi.Eligibility(false, false, false, false));
         assertThatThrownBy(() -> requests.ownRequests(actor, org, 1, true))
                 .isInstanceOf(AccessRequests.EligibilityDenied.class);
+    }
+
+    @Test
+    void dashboardMatchesDestinationListsAndUsesCurrentReviewEligibility() {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        var role = authorise(reviewer, ConnectionApi.Role.OWNER);
+        UUID own = datedRequest("Pending", Instant.now());
+        db.update("UPDATE access_requests SET requester_id = ? WHERE id = ?", reviewer.userId(), own);
+        datedRequest("Pending", Instant.now());
+        datedRequest("Approved", Instant.now());
+        var summary = requests.dashboard(reviewer, org);
+        assertThat(summary.own().pending()).isEqualTo(requests.ownRequests(reviewer, org, 1, false).entries().size());
+        assertThat(summary.review()).isEqualTo(new AccessRequests.Outstanding(
+                requests.queue(reviewer, org, 1).entries().size(), requests.awaitingGrant(reviewer, org, 1).entries().size()));
+        assertThat(summary.own()).isEqualTo(new AccessRequests.Outstanding(1, 0));
+        assertThat(summary.review()).isEqualTo(new AccessRequests.Outstanding(1, 1));
+        assertThat(summary.activity()).extracting(AccessRequests.Activity::state).contains("Approved");
+
+        when(role.role()).thenReturn(ConnectionApi.Role.ADMIN);
+        assertThat(requests.dashboard(reviewer, org)).isEqualTo(summary);
+        when(role.role()).thenReturn(ConnectionApi.Role.MEMBER);
+        assertThat(requests.dashboard(reviewer, org)).isEqualTo(
+                new AccessRequests.Dashboard(summary.own(), null, List.of(), false));
+
+        when(role.role()).thenReturn(ConnectionApi.Role.OWNER);
+        when(connections.cloudPolicyEnabled()).thenReturn(true);
+        when(connections.eligibility(org, reviewer, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(false, false, true, true));
+        assertThat(requests.dashboard(reviewer, org)).isEqualTo(
+                new AccessRequests.Dashboard(summary.own(), null, List.of(), true));
+        when(connections.eligibility(org, reviewer, attempt)).thenThrow(new OrganisationConnections.MetadataUnavailable());
+        assertThatThrownBy(() -> requests.dashboard(reviewer, org))
+                .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        when(connections.requireMember(org, reviewer)).thenThrow(new AccessDeniedException("membership ended"));
+        assertThatThrownBy(() -> requests.dashboard(reviewer, org)).isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void dashboardLimitsRecentActivityAndReflectsRetentionAndConnectionChanges() {
+        var databaseConnections = OrganisationConnectionFixture.withDatabase(actor.issuer(), db, tx);
+        doAnswer(invocation -> {
+            databaseConnections.lockActive(invocation.getArgument(0));
+            return null;
+        }).when(connections).lockActive(any());
+        Instant now = Instant.parse("2026-10-01T12:00:00Z");
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        var role = authorise(reviewer, ConnectionApi.Role.ADMIN);
+        UUID expired = datedRequest("Declined", now.minus(Duration.ofDays(90)));
+        UUID fulfilled = datedRequest("Fulfilled", now.minusSeconds(1));
+        assertThat(requests.dashboard(reviewer, org).activity()).extracting(AccessRequests.Activity::request)
+                .contains(expired);
+        new RequestRetention(db, Clock.fixed(now, ZoneOffset.UTC), actor.issuer(), Duration.ofDays(90), true).expire();
+        assertThat(requests.dashboard(reviewer, org).activity()).extracting(AccessRequests.Activity::request)
+                .containsOnly(fulfilled);
+        for (int i = 0; i < 10; i++) datedRequest("Declined", now.minusSeconds(2 + i));
+        assertThat(requests.dashboard(reviewer, org).activity()).hasSize(8);
+        assertThat(requests.dashboard(reviewer, org).activity().getFirst().state()).isEqualTo("Fulfilled");
+
+        String otherOrg = UUID.randomUUID().toString();
+        UUID replacement = UUID.randomUUID();
+        db.update("""
+                INSERT INTO organisation_connections (issuer, org_id, active_attempt, connection_id, key_id, credential)
+                VALUES (?, ?, ?, ?, 'test', decode('00','hex'))
+                """, actor.issuer(), otherOrg, attempt, UUID.randomUUID());
+        when(connections.requireMember(otherOrg, reviewer)).thenReturn(
+                new OrganisationConnections.Member(actor.issuer(), otherOrg, attempt, role));
+        assertThat(requests.dashboard(reviewer, otherOrg).activity()).isEmpty();
+        db.update("UPDATE organisation_connections SET active_attempt = ? WHERE issuer = ? AND org_id = ?",
+                replacement, actor.issuer(), org);
+        assertThatThrownBy(() -> requests.dashboard(reviewer, org))
+                .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        when(connections.requireMember(org, reviewer)).thenReturn(
+                new OrganisationConnections.Member(actor.issuer(), org, replacement, role));
+        assertThat(requests.dashboard(reviewer, org).activity()).hasSize(8);
     }
 
     @Test
