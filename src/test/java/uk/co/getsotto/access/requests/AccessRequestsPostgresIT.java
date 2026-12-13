@@ -105,6 +105,22 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void reviewerSeesRequestCreatedAfterOptInEvenIfSubmissionTransactionStartedEarlier() {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        var inbox = new RequestNotifications(connections, db, tx);
+        var independent = new TransactionTemplate(tx.getTransactionManager());
+        independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        UUID id = tx.execute(status -> {
+            db.queryForObject("SELECT current_timestamp", java.sql.Timestamp.class);
+            independent.executeWithoutResult(optIn -> inbox.setEnabled(reviewer, org, true));
+            return requests.submit(actor, org, "env", null).open().id();
+        });
+        assertThat(inbox.inbox(reviewer, org, 1).notices()).extracting(RequestNotifications.Notice::request)
+                .containsExactly(id);
+    }
+
+    @Test
     void notificationsUseOnlyCommittedEventsAndCurrentRecipientPermissions() {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         var role = authorise(reviewer, ConnectionApi.Role.ADMIN);
