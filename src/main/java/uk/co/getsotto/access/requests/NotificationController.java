@@ -37,7 +37,7 @@ class NotificationController {
                     "inbox", notifications.inbox(actor, org, page), "org", org, "page", page));
         } catch (AccessDeniedException | AccessRequests.EligibilityDenied denied) {
             return optOutOnly(org, HttpStatus.FORBIDDEN, "You do not have permission to view these notifications.");
-        } catch (MetadataUnavailable unavailable) {
+        } catch (MetadataUnavailable | DataAccessResourceFailureException unavailable) {
             return optOutOnly(org, HttpStatus.SERVICE_UNAVAILABLE, "Notifications are temporarily unavailable.");
         }
     }
