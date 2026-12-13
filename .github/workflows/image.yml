@@ -22,6 +22,8 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - name: Verify release tag check
+        run: scripts/check-release-tag.test.sh
       - name: Match the Access tag to the project version
         env:
           TAG: ${{ github.ref_name }}
