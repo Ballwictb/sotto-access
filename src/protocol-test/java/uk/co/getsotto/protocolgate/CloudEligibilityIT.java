@@ -94,6 +94,13 @@ class CloudEligibilityIT {
                 URI approved = SETUP.resolve(location(submitted));
                 pending = requestAccess(memberWeb, pendingEnvironment, memberToken);
                 assertThat(request(memberWeb, approved, null).body()).contains("Copy request link");
+                URI myRequests = SETUP.resolve("/orgs/" + org + "/my-requests");
+                try (var fresh = browser()) {
+                    var mine = signInAt(fresh, member, myRequests);
+                    assertThat(mine.body()).contains("My requests", approved.getPath(), pending.getPath())
+                            .doesNotContain("private handover");
+                    assertThat(request(fresh, approved, null).body()).contains("private handover");
+                }
                 assertThat(request(memberWeb, SETUP.resolve("/js/request-history-time.js"), null).statusCode()).isEqualTo(200);
                 String reviewerToken = csrf(signInAt(reviewerWeb, reviewer, approved).body());
                 assertThat(action(reviewerWeb, approved, reviewerToken, "approve").statusCode()).isEqualTo(303);
@@ -159,6 +166,11 @@ class CloudEligibilityIT {
                 assertThat(action(reviewerWeb, approved, reviewerToken, "withdraw").statusCode()).isEqualTo(403);
                 assertThat(action(memberWeb, approved, memberToken, "withdraw").statusCode()).isEqualTo(303);
                 assertThat(request(memberWeb, approved, null).body()).contains("<strong>Approved</strong>", "<strong>Withdrawn</strong>");
+                try (var fresh = browser()) {
+                    var completed = signInAt(fresh, member, URI.create(myRequests + "/completed?page=1"));
+                    assertThat(completed.body()).contains("My requests", "Withdrawn", approved.getPath())
+                            .doesNotContain(pending.getPath(), "private handover");
+                }
 
                 issuer.setCoverageEnd(member.identity().userId(), 31);
                 var expired = request(memberWeb, approved, null);

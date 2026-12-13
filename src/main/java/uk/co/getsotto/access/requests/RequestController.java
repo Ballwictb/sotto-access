@@ -32,6 +32,8 @@ class RequestController {
     private static final String CATALOGUE = "/orgs/{org}/environments";
     private static final String ENVIRONMENT = CATALOGUE + "/{environment}";
     private static final String UNPUBLISH = ENVIRONMENT + "/unpublish";
+    private static final String MY_REQUESTS = "/orgs/{org}/my-requests";
+    private static final String MY_COMPLETED = MY_REQUESTS + "/completed";
     private static final String QUEUE = "/orgs/{org}/reviews";
     private static final String AWAITING_GRANT = QUEUE + "/awaiting-grant";
     private static final String NEXT_REVIEW = QUEUE + "/next";
@@ -153,6 +155,27 @@ class RequestController {
         return "published-environment";
     }
 
+    @GetMapping(MY_REQUESTS)
+    String myRequests(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
+            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        return ownRequests(org, page, actor, model, false);
+    }
+
+    @GetMapping(MY_COMPLETED)
+    String myCompleted(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
+            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        return ownRequests(org, page, actor, model, true);
+    }
+
+    private String ownRequests(String org, int page, SottoIdentity actor, Model model, boolean completed) {
+        if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        model.addAttribute("requests", requests.ownRequests(actor, org, page, completed));
+        model.addAttribute("org", org);
+        model.addAttribute("page", page);
+        model.addAttribute("completed", completed);
+        return "my-requests";
+    }
+
     @GetMapping(QUEUE)
     String queue(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
@@ -265,6 +288,7 @@ class RequestController {
         var vars = (Map<?, ?>) request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
         var org = vars == null ? null : vars.get("org");
         var heading = switch (route) {
+            case MY_REQUESTS, MY_COMPLETED -> "My requests";
             case QUEUE, NEXT_REVIEW -> "Review queue";
             case AWAITING_GRANT -> "Awaiting grant";
             case HISTORY, ACTIONS -> "Request history";
