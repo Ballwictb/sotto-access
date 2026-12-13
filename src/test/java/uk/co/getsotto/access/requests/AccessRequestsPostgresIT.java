@@ -105,6 +105,50 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void notificationsUseOnlyCommittedEventsAndCurrentRecipientPermissions() {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        var role = authorise(reviewer, ConnectionApi.Role.ADMIN);
+        var inbox = new RequestNotifications(connections, db, tx);
+        assertThat(inbox.inbox(reviewer, org, 1).enabled()).isFalse();
+        inbox.setEnabled(reviewer, org, true);
+        inbox.setEnabled(actor, org, true);
+        tx.executeWithoutResult(status -> {
+            requests.submit(actor, org, "env", "rolled back");
+            status.setRollbackOnly();
+        });
+        assertThat(inbox.inbox(reviewer, org, 1).notices()).isEmpty();
+
+        UUID id = requests.submit(actor, org, "env", "private reason").open().id();
+        assertThat(requests.submit(actor, org, "env", "retry").open().id()).isEqualTo(id);
+        inbox.setEnabled(reviewer, org, true);
+        assertThat(inbox.inbox(reviewer, org, 1).notices()).extracting(RequestNotifications.Notice::request)
+                .containsExactly(id);
+        assertThat(inbox.inbox(actor, org, 1).notices()).isEmpty();
+        when(role.role()).thenReturn(ConnectionApi.Role.MEMBER);
+        assertThat(inbox.inbox(reviewer, org, 1).notices()).isEmpty();
+        when(role.role()).thenReturn(ConnectionApi.Role.ADMIN);
+        requests.act(reviewer, id, APPROVE, null);
+        assertThat(inbox.inbox(reviewer, org, 1).notices()).isEmpty();
+        assertThat(inbox.inbox(actor, org, 1).notices()).extracting(RequestNotifications.Notice::state)
+                .containsExactly("Approved");
+
+        when(connections.cloudPolicyEnabled()).thenReturn(true);
+        var export = new ConnectionApi.Eligibility(false, false, true, true);
+        when(connections.eligibility(org, actor, attempt)).thenReturn(export);
+        assertThat(inbox.inbox(actor, org, 1).notices()).hasSize(1);
+        when(connections.eligibility(org, actor, attempt))
+                .thenReturn(new ConnectionApi.Eligibility(false, false, false, false));
+        assertThatThrownBy(() -> inbox.inbox(actor, org, 1)).isInstanceOf(AccessRequests.EligibilityDenied.class);
+        when(connections.eligibility(org, actor, attempt)).thenReturn(export);
+        inbox.setEnabled(actor, org, false);
+        assertThat(inbox.inbox(actor, org, 1).notices()).isEmpty();
+        inbox.setEnabled(actor, org, true);
+        assertThat(inbox.inbox(actor, org, 1).notices()).isEmpty();
+        when(connections.requireMember(org, actor)).thenThrow(new AccessDeniedException("membership ended"));
+        assertThatThrownBy(() -> inbox.inbox(actor, org, 1)).isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
     void ownRequestsRespectActorOrganisationConnectionAndCloudHistoryPolicy() {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         authorise(reviewer, ConnectionApi.Role.ADMIN);

@@ -88,6 +88,14 @@ class CloudEligibilityIT {
                 var bookmarked = signInAt(memberWeb, member, URI.create(catalogue + "?page=2"));
                 assertThat(bookmarked.body()).contains("Previous page").doesNotContain("Payments");
                 assertThat(request(memberWeb, catalogue, null).body()).contains("Payments");
+                URI inbox = SETUP.resolve("/orgs/" + org + "/notifications");
+                var reviewerInbox = signInAt(reviewerWeb, reviewer, inbox);
+                assertThat(reviewerInbox.body()).contains("Turn on notifications");
+                assertThat(postForm(reviewerWeb, inbox, "enabled=true&_csrf=" + encode(csrf(reviewerInbox.body())))
+                        .statusCode()).isEqualTo(303);
+                var memberInbox = request(memberWeb, inbox, null);
+                assertThat(postForm(memberWeb, inbox, "enabled=true&_csrf=" + encode(csrf(memberInbox.body())))
+                        .statusCode()).isEqualTo(303);
                 String memberToken = csrf(request(memberWeb, environment, null).body());
                 var submitted = submit(memberWeb, URI.create(environment + "/requests"), memberToken, "private handover");
                 assertThat(submitted.statusCode()).isEqualTo(303);
@@ -102,8 +110,16 @@ class CloudEligibilityIT {
                     assertThat(request(fresh, approved, null).body()).contains("private handover");
                 }
                 assertThat(request(memberWeb, SETUP.resolve("/js/request-history-time.js"), null).statusCode()).isEqualTo(200);
-                String reviewerToken = csrf(signInAt(reviewerWeb, reviewer, approved).body());
+                var newNotices = request(reviewerWeb, inbox, null);
+                assertThat(newNotices.body()).contains("New request to review", approved.getPath())
+                        .doesNotContain("private handover", "Payments");
+                assertThat(request(memberWeb, inbox, null).body()).doesNotContain(approved.getPath());
+                String reviewerToken = csrf(request(reviewerWeb, approved, null).body());
                 assertThat(action(reviewerWeb, approved, reviewerToken, "approve").statusCode()).isEqualTo(303);
+                var decisions = request(memberWeb, inbox, null);
+                assertThat(decisions.body()).contains("Your request was approved", approved.getPath())
+                        .doesNotContain("private handover", "Payments");
+                assertThat(request(reviewerWeb, inbox, null).body()).doesNotContain(approved.getPath());
                 assertThat(request(reviewerWeb, approved, null).body()).contains(
                         "Awaiting grant in Sotto", "href=\"" + nextReview.getPath() + "\">Review next pending request</a>");
                 try (var grantWeb = browser(); var fresh = browser()) {
