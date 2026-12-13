@@ -3,6 +3,7 @@ package uk.co.getsotto.protocolgate;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -43,10 +44,11 @@ class OrganisationRestoreIT {
                         .isInstanceOfSatisfying(SottoClient.Failure.class, f -> assertThat(f.kind()).isEqualTo(SottoClient.Kind.NOT_FOUND));
             }
             var source = database(pg, "sotto_access");
-            seed(source, removed, 1);
-            seed(source, survivor, 257);
-            seed(source, unknown, 1);
-            seed(source, disconnected, 1);
+            seed(source, removed, 1, "Deleted catalogue");
+            seed(source, survivor, 257, "Surviving catalogue");
+            UUID archivedAttempt = activeAttempt(source, survivor);
+            seed(source, unknown, 1, "Pending catalogue");
+            seed(source, disconnected, 1, "Disconnected catalogue");
             source.update("UPDATE connection_attempts SET retry_at = 'epoch' WHERE org_id = ?", unknown);
             run(pg, "pg_dump", "-U", "sotto_access", "-d", "sotto_access", "-Fc", "-n", "access", "-f", "/tmp/access.dump");
 
@@ -83,7 +85,7 @@ class OrganisationRestoreIT {
             String status = run(pg, "psql", "-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-U", "sotto_access",
                     "-d", "recovered", "-f", "/tmp/cloud-pilot-status.sql");
             assertThat(status).contains("guarded_organisations,due_restore_checks,confirmed_purges_remaining,due_lifecycle_checks\n4,4,0,0")
-                    .doesNotContain(removed, survivor, unknown, disconnected, "Payroll", "recent", "expired");
+                    .doesNotContain(removed, survivor, unknown, disconnected, "Surviving catalogue", "recent", "expired");
             // Hold the survivor behind its durable deadline while the first process handles the other two.
             db.update("UPDATE organisation_connections SET restore_check_at = 'infinity' WHERE org_id = ?", survivor);
             try (var app = startRecovery(pg, keys)) {
@@ -114,9 +116,14 @@ class OrganisationRestoreIT {
                 var connections = app.getBean(OrganisationConnections.class);
                 await().atMost(Duration.ofSeconds(45)).until(() -> count(db, "available_organisation_connections", survivor) == 1);
                 assertThat(count(db, "access_requests", survivor)).isOne();
+                assertThat(db.queryForList("SELECT label FROM environment_publications WHERE org_id = ?", String.class, survivor))
+                        .containsExactly("Surviving catalogue");
+                assertThat(activeAttempt(db, survivor)).isEqualTo(archivedAttempt);
                 assertThat(db.queryForObject("SELECT reason FROM access_requests WHERE org_id = ?", String.class, survivor)).isEqualTo("recent");
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(UNAVAILABLE);
-                assertThat(connections.resume(connections.stage(handoff(browser, owner, survivor, "rotate")))).isEqualTo(ACTIVE);
+                var refreshed = connections.stage(handoff(browser, owner, survivor, "rotate"));
+                assertThat(connections.resume(refreshed)).isEqualTo(ACTIVE);
+                assertThat(activeAttempt(db, survivor)).isEqualTo(refreshed.id()).isNotEqualTo(archivedAttempt);
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(ACTIVE);
                 assertThat(connections.forMember(survivor, otherOwner.identity())).isEqualTo(FORBIDDEN);
                 assertThat(count(db, "available_organisation_connections", unknown)).isZero();
@@ -165,17 +172,23 @@ class OrganisationRestoreIT {
         return db.queryForObject("SELECT count(*) FROM " + table + " WHERE org_id = ?", Integer.class, org);
     }
 
-    private static void seed(JdbcTemplate db, String org, int expired) {
+    private static UUID activeAttempt(JdbcTemplate db, String org) {
+        UUID id = db.queryForObject("SELECT active_attempt FROM organisation_connections WHERE org_id = ?", UUID.class, org);
+        assertThat(id).isNotNull();
+        return id;
+    }
+
+    private static void seed(JdbcTemplate db, String org, int expired, String label) {
         String issuer = FIXTURE.issuer().toString();
-        db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, 'env', 'Payroll')", issuer, org);
+        db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, 'env', ?)", issuer, org, label);
         db.update("""
                 WITH seeded AS (
                     INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, reason, state)
-                    SELECT gen_random_uuid(), ?, ?, 'env', 'member', 'Payroll', CASE WHEN n = 0 THEN 'recent' ELSE 'expired' END, 'Declined'
+                    SELECT gen_random_uuid(), ?, ?, 'env', 'member', ?, CASE WHEN n = 0 THEN 'recent' ELSE 'expired' END, 'Declined'
                     FROM generate_series(0, ?) n RETURNING id, reason
                 )
                 INSERT INTO request_history (request_id, state, actor_id, recorded_at)
                 SELECT id, 'Declined', 'owner', CASE WHEN reason = 'expired' THEN now() - interval '91 days' ELSE now() - interval '89 days' END FROM seeded
-                """, issuer, org, expired);
+                """, issuer, org, label, expired);
     }
 }

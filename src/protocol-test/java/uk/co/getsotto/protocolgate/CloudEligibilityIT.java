@@ -10,6 +10,8 @@ import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -231,6 +233,26 @@ class CloudEligibilityIT {
                 var connections = app.getBean(ConnectionApi.class);
                 assertThat(connections.lifecycle(org)).isEqualTo(ConnectionApi.Lifecycle.DISCONNECTED);
                 assertUnauthenticated(() -> connections.membership(org, active.token(), member.identity().userId()));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void qualifiesTwoActiveOrganisations(boolean reverse, @TempDir Path temp) throws Exception {
+        var issuer = CloudIssuerFixture.load();
+        Path keys = keyring(temp);
+        try (var pg = postgres(); var api = FIXTURE.httpClient()) {
+            pg.start();
+            var scenario = new TwoActiveCloudOrganisations(issuer, api, reverse);
+            List<TwoActiveCloudOrganisations.Workflow> requests;
+            try (var app = startCloud(pg, keys)) {
+                requests = scenario.prepare(app.getBean(JdbcTemplate.class));
+            }
+            assertThatThrownBy(() -> request(api, SETUP, null)).isInstanceOf(ConnectException.class);
+            scenario.grantAcrossRestart(requests);
+            try (var app = startCloud(pg, keys)) {
+                scenario.verifyRecovery(requests);
             }
         }
     }

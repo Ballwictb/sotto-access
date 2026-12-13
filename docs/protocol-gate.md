@@ -217,8 +217,12 @@ people matching roles in an organisation that stays opted out. It checks read
 and action decisions in signed-in sessions, simulates outages of both
 services and verifies the two grant outcomes after Access restarts. It also
 clears and restores admission and verifies owner revocation while Access is
-offline. Run `--cloud-restore` against the same checkout for the recovery side
-of the matrix. [Cloud pilot qualification](cloud-pilot-qualification.md)
+offline. A separate scenario runs two active organisations with matching
+catalogue labels, distinct requesters and a shared reviewer. It checks queue
+and history isolation, then verifies reconciliation across Access restart,
+single-organisation pause, disconnection and reconnection. It repeats with
+the actor order reversed. Run `--cloud-restore` against the same checkout
+for the recovery side of the matrix. [Cloud pilot qualification](cloud-pilot-qualification.md)
 
 ## Packaged Cloud candidate
 
@@ -227,6 +231,7 @@ check starts the managed Compose profile with disposable database settings and
 checks the packaged JAR, runtime user and effective Cloud settings. The paired
 check starts the same image behind Caddy with a real Sotto Cloud fixture and
 verifies opt-in and the export and expiry boundaries through the browser.
+It also repeats the two-active-organisation scenario in both actor orders.
 
 ```sh
 ./mvnw --batch-mode --no-transfer-progress -DskipTests package
