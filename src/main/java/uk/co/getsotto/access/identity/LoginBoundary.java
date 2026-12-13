@@ -33,7 +33,7 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|reviews/next)");
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + ORGANISATION
-                    + "(?:reviews(?:/awaiting-grant)?|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label))?)?))"
+                    + "(?:reviews(?:/awaiting-grant)?|my-requests(?:/completed)?|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label))?)?))"
                     + "(?:[?]page=" + PAGE_NUMBER + ")?");
     private final SottoRegistration registration;
 

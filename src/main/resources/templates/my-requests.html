@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My requests · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+    <script th:unless="${requests.entries.isEmpty()}" src="/js/request-history-time.js" defer></script>
+</head>
+<body>
+<main th:with="openPath=@{/orgs/{org}/my-requests(org=${org})},
+               completedPath=@{/orgs/{org}/my-requests/completed(org=${org})},
+               listPath=${completed ? completedPath : openPath}">
+    <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
+    <h1>My requests</h1>
+    <nav aria-label="Request status">
+        <a th:href="${openPath}" th:aria-current="${completed ? null : 'page'}">Open</a>
+        <a th:href="${completedPath}" th:aria-current="${completed ? 'page' : null}">Completed</a>
+    </nav>
+    <p th:if="${requests.entries.isEmpty()}">
+        <span th:text="${completed ? 'No completed requests on this page.' : 'No open requests on this page.'}"></span>
+        <a th:if="${page > 1}" th:href="${listPath}">Go to first page</a>
+    </p>
+    <label th:unless="${requests.entries.isEmpty()}" id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
+    <ul th:unless="${requests.entries.isEmpty()}">
+        <li th:each="entry : ${requests.entries}">
+            <a th:href="@{/requests/{id}(id=${entry.id})}" th:text="|${entry.label} (${entry.environment})|"></a>
+            · <span th:text="${entry.state}"></span>
+            · <time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+        </li>
+    </ul>
+    <nav aria-label="My requests pages" th:if="${page > 1 or requests.hasNext}">
+        <a th:if="${page > 1}" th:href="@{${listPath}(page=${page - 1})}">Previous page</a>
+        <span th:text="|Page ${page}|"></span>
+        <a th:if="${requests.hasNext}" th:href="@{${listPath}(page=${page + 1})}">Next page</a>
+    </nav>
+</main>
+</body>
+</html>

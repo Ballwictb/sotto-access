@@ -88,6 +88,18 @@ class RequestReviewNavigationTest {
         SecurityContextHolder.clearContext();
     }
 
+    @Test
+    void requesterCanFindADeclinedRequestAfterLosingItsLink() throws Exception {
+        var requester = signIn("requester");
+        var entry = new AccessRequests.OwnEntry(id, "Development", "env-two", "Declined", Instant.EPOCH);
+        when(requests.ownRequests(requester, ORG, 2, true))
+                .thenReturn(new AccessRequests.OwnPage(List.of(entry), true));
+        var page = mvc.perform(get("/orgs/" + ORG + "/my-requests/completed").param("page", "2"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(page).contains(history, "Development (env-two)", "Declined",
+                "completed?page=1", "completed?page=3");
+    }
+
     @ParameterizedTest
     @CsvSource({
             "approve, APPROVE, Approved, 1",

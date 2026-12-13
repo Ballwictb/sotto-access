@@ -11,6 +11,7 @@
 <body>
 <main>
     <h1 th:text="${detail.request.label}"></h1>
+    <a th:if="${detail.mine}" th:href="@{/orgs/{org}/my-requests(org=${detail.org})}">My requests</a>
     <p th:if="${requestActionNotice}" role="status" th:text="${requestActionNotice}"></p>
     <p th:unless="${detail.eligibility.submit}">You can view existing request history during the Sotto Cloud export window.</p>
     <label id="request-time-zone" class="screen-only" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
