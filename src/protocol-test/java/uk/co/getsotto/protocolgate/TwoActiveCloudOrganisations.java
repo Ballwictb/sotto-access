@@ -142,6 +142,8 @@ final class TwoActiveCloudOrganisations {
             Workflow newRequest = requestAccess(extra);
             approve(web, newRequest, paused);
             assertQueue(web, extra.path("/reviews/awaiting-grant"), newRequest, paused);
+            grant(extra);
+            assertFulfilled(web, newRequest, paused);
             admitBoth();
             awaitEntry(tenant, 404);
             connect(tenant);
