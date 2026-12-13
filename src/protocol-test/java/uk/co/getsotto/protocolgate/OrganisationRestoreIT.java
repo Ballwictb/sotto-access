@@ -46,6 +46,8 @@ class OrganisationRestoreIT {
             var source = database(pg, "sotto_access");
             seed(source, removed, 1, "Deleted catalogue");
             seed(source, survivor, 257, "Surviving catalogue");
+            source.update("INSERT INTO notification_preferences (issuer, org_id, user_id) VALUES (?, ?, ?)",
+                    owner.identity().issuer(), survivor, owner.identity().userId());
             ConnectionBinding archivedBinding = connectionBinding(source, survivor);
             seed(source, unknown, 1, "Pending catalogue");
             seed(source, disconnected, 1, "Disconnected catalogue");
@@ -100,6 +102,7 @@ class OrganisationRestoreIT {
                 assertThat(connections.forMember(disconnected, otherOwner.identity())).isEqualTo(FORBIDDEN);
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(FORBIDDEN);
                 assertThat(count(db, "access_requests", survivor)).isEqualTo(258);
+                assertThat(count(db, "notification_preferences", survivor)).isOne();
                 assertThat(count(db, "access_requests", removed)).isZero();
                 assertThat(count(db, "environment_publications", removed)).isZero();
                 assertThat(db.queryForObject("SELECT retry_at = 'epoch' FROM connection_attempts WHERE org_id = ?", Boolean.class, unknown)).isTrue();
@@ -116,6 +119,7 @@ class OrganisationRestoreIT {
                 var connections = app.getBean(OrganisationConnections.class);
                 await().atMost(Duration.ofSeconds(45)).until(() -> count(db, "available_organisation_connections", survivor) == 1);
                 assertThat(count(db, "access_requests", survivor)).isOne();
+                assertThat(count(db, "notification_preferences", survivor)).isZero();
                 assertThat(db.queryForList("SELECT label FROM environment_publications WHERE org_id = ?", String.class, survivor))
                         .containsExactly("Surviving catalogue");
                 assertThat(connectionBinding(db, survivor)).isEqualTo(archivedBinding);

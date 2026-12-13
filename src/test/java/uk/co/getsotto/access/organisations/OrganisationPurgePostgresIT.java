@@ -117,19 +117,26 @@ class OrganisationPurgePostgresIT {
     @Test
     void waitingForRestoreSuppressesSetupAndPurgeAndSurvivesFailedRelease() throws Exception {
         UUID request = seed(issuer, "waiting");
-        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ? AND org_id = 'waiting'", issuer);
+        seed(issuer, "unaffected");
+        db.update("DELETE FROM connection_attempts WHERE issuer = ? AND org_id = 'unaffected'", issuer);
+        db.update("UPDATE organisation_connections SET next_lifecycle_check = NULL WHERE issuer = ? AND org_id = 'unaffected'", issuer);
+        db.update("""
+                INSERT INTO notification_preferences (issuer, org_id, user_id)
+                VALUES (?, 'waiting', 'owner'), (?, 'unaffected', 'owner')
+                """, issuer, issuer);
         var connections = new OrganisationConnections(issuer, db, tx, mock(CredentialKeys.class), api, false);
         var purge = new OrganisationPurge(issuer, db, tx, api);
         var retention = mock(RequestRetention.class);
         var worker = new OrganisationRestore(issuer, db, tx, api, retention, purge);
-        var attempt = db.queryForObject("SELECT attempt_id FROM connection_attempts WHERE issuer = ?", UUID.class, issuer);
-        var retry = db.queryForObject("SELECT retry_at FROM connection_attempts WHERE issuer = ?", Timestamp.class, issuer);
+        var attempt = db.queryForObject("SELECT attempt_id FROM connection_attempts WHERE issuer = ? AND org_id = 'waiting'", UUID.class, issuer);
+        var retry = db.queryForObject("SELECT retry_at FROM connection_attempts WHERE issuer = ? AND org_id = 'waiting'", Timestamp.class, issuer);
         connections.retryPending();
         purge.checkDue();
         assertThat(connections.resume(new OrganisationConnections.Attempt("waiting", attempt))).isEqualTo(OrganisationConnections.State.RESTART);
         assertThat(connections.forMember("waiting", new SottoIdentity(issuer, "owner"))).isEqualTo(OrganisationConnections.State.FORBIDDEN);
         verifyNoInteractions(api);
-        assertThat(db.queryForObject("SELECT retry_at FROM connection_attempts WHERE issuer = ?", Timestamp.class, issuer)).isEqualTo(retry);
+        assertThat(db.queryForObject("SELECT retry_at FROM connection_attempts WHERE issuer = ? AND org_id = 'waiting'", Timestamp.class, issuer)).isEqualTo(retry);
 
         when(api.redeem("new")).thenReturn(new ConnectionApi.Stage("waiting", UUID.randomUUID(), "new token"));
         assertThatThrownBy(() -> connections.stage("new")).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
@@ -138,14 +145,16 @@ class OrganisationPurgePostgresIT {
         doThrow(new DataIntegrityViolationException("expiry interrupted")).doNothing()
                 .when(retention).expireRestored("waiting");
         for (int i = 0; i < 2; i++) {
-            db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+            db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ? AND org_id = 'waiting'", issuer);
             worker.checkDue();
-            assertThat(db.queryForObject("SELECT count(*) FROM available_organisation_connections WHERE issuer = ?", Integer.class, issuer)).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM available_organisation_connections WHERE issuer = ? AND org_id = 'waiting'", Integer.class, issuer)).isZero();
             assertRecords(issuer, "waiting", request, 1);
         }
-        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ? AND org_id = 'waiting'", issuer);
         worker.checkDue();
-        assertThat(db.queryForObject("SELECT credential IS NULL AND next_lifecycle_check IS NOT NULL FROM available_organisation_connections WHERE issuer = ?", Boolean.class, issuer)).isTrue();
+        assertThat(db.queryForObject("SELECT credential IS NULL AND next_lifecycle_check IS NOT NULL FROM available_organisation_connections WHERE issuer = ? AND org_id = 'waiting'", Boolean.class, issuer)).isTrue();
+        assertThat(db.queryForList("SELECT org_id FROM notification_preferences WHERE issuer = ?", String.class, issuer))
+                .containsExactly("unaffected");
         verify(retention, times(2)).expireRestored("waiting");
     }
 

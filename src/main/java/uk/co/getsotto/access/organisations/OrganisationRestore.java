@@ -81,6 +81,8 @@ class OrganisationRestore {
                     """, (ResultSet rs) -> rs.next(), issuer, claim.org(), claim.retry());
             if (!owned) return;
             retention.expireRestored(claim.org());
+            // An archived opt-in may predate a later withdrawal. Require fresh consent after recovery.
+            db.update("DELETE FROM notification_preferences WHERE issuer = ? AND org_id = ?", issuer, claim.org());
             if (status == ConnectionApi.Lifecycle.DISCONNECTED) {
                 db.update("""
                         UPDATE organisation_connections SET connection_id = NULL, active_attempt = NULL,

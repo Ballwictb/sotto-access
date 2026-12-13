@@ -237,7 +237,7 @@ history. The self hosted recovery procedure supports backups up to 30 days old.
 
 ## Request notifications
 
-Open **Notifications** from an organisation’s catalogue, review queue or **My requests** and turn on in-app notices for that organisation. Eligible reviewers see new requests that still need review. Requesters see their own approval and decline decisions. Each notice links to the protected request. Turning notifications off clears the preference, and a later opt-in starts a new inbox.
+Open **Notifications** from an organisation’s catalogue, review queue or **My requests** and turn on in-app notices for that organisation. Eligible reviewers see new requests that still need review. Requesters see their own approval and decline decisions. Each notice links to the protected request. Turning notifications off clears the preference, and a later opt-in starts a new inbox. After a backup restore, turn notifications on again for each restored organisation.
 
 ## Cloud pilot policy
 
