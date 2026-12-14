@@ -106,6 +106,18 @@ class WorkflowDelegationTest {
     }
 
     @Test
+    void readAndActionAuthorityAreSeparate() throws Exception {
+        respond(200, activeClaims());
+        assertThatThrownBy(() -> delegation.authenticateForAction(TOKEN)).isInstanceOf(WorkflowDelegation.Invalid.class);
+
+        var action = (ObjectNode) json.readTree(activeClaims());
+        action.put("scope", "workflow:act");
+        respond(200, json.writeValueAsString(action));
+        assertThat(delegation.authenticateForAction(TOKEN)).isEqualTo(new SottoIdentity(ISSUER, "alice"));
+        assertThatThrownBy(() -> delegation.authenticate(TOKEN)).isInstanceOf(WorkflowDelegation.Invalid.class);
+    }
+
+    @Test
     void rejectsMissingTokensWithoutContactingSotto() {
         assertThatThrownBy(() -> delegation.authenticate(null)).isInstanceOf(WorkflowDelegation.Invalid.class);
         assertThatThrownBy(() -> delegation.authenticate(" ")).isInstanceOf(WorkflowDelegation.Invalid.class);

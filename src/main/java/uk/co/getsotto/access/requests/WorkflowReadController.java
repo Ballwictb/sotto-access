@@ -108,13 +108,7 @@ class WorkflowReadController {
     @GetMapping("/requests/{id}")
     History history(@PathVariable String version, @PathVariable String id, HttpServletRequest request) {
         var actor = actor(version, request);
-        UUID requestId;
-        try {
-            requestId = UUID.fromString(id);
-            if (!requestId.toString().equalsIgnoreCase(id)) throw new IllegalArgumentException();
-        } catch (IllegalArgumentException malformed) {
-            throw new AccessRequests.Missing();
-        }
+        UUID requestId = requestId(id);
         var detail = requests.detail(actor, requestId);
         var record = detail.request();
         var events = detail.history().stream().map(event ->
@@ -131,11 +125,25 @@ class WorkflowReadController {
 
     private SottoIdentity actor(String version, HttpServletRequest request) {
         if (!"v1".equals(version)) throw new UnsupportedVersion();
+        return delegation.authenticate(bearerToken(request));
+    }
+
+    static String bearerToken(HttpServletRequest request) {
         var values = request.getHeaders(HttpHeaders.AUTHORIZATION);
         if (!values.hasMoreElements()) throw new WorkflowDelegation.Invalid();
         var bearer = BEARER.matcher(values.nextElement());
         if (values.hasMoreElements() || !bearer.matches()) throw new WorkflowDelegation.Invalid();
-        return delegation.authenticate(bearer.group(1));
+        return bearer.group(1);
+    }
+
+    static UUID requestId(String id) {
+        try {
+            UUID parsed = UUID.fromString(id);
+            if (!parsed.toString().equalsIgnoreCase(id)) throw new IllegalArgumentException();
+            return parsed;
+        } catch (IllegalArgumentException malformed) {
+            throw new AccessRequests.Missing();
+        }
     }
 
     private String encode(Scope scope, Position position) {

@@ -1,10 +1,15 @@
 package uk.co.getsotto.access.requests;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -64,6 +69,8 @@ class AccessRequests {
     record Activity(UUID request, String label, String state, Instant at) {}
     record Dashboard(Outstanding own, Outstanding review, List<Activity> activity, boolean reviewPaused) {}
     private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
+    private record Retry(UUID key, String operation, byte[] payloadHash) {}
+    private record Receipt(Open response, byte[] payloadHash) {}
     private record Reference(String org, String env, String requester, String state) {}
 
     enum Action {
@@ -76,6 +83,13 @@ class AccessRequests {
             return state.equals("Pending") || (this == WITHDRAW && state.equals("Approved"));
         }
     }
+    static final class WorkflowInvalid extends RuntimeException {}
+    static final class WorkflowConflict extends RuntimeException {
+        private final String state;
+        WorkflowConflict(String state) { this.state = state; }
+        String state() { return state; }
+    }
+
     static final class Missing extends RuntimeException {}
     static final class EligibilityDenied extends RuntimeException {}
     static final class InvalidDeclineNote extends RuntimeException {
@@ -91,14 +105,41 @@ class AccessRequests {
     }
 
     Page inspect(SottoIdentity actor, String org, String env) {
-        return intake(actor, org, env, false, null);
+        return intake(actor, org, env, false, null, null);
     }
 
     Page submit(SottoIdentity actor, String org, String env, String reason) {
-        return intake(actor, org, env, true, withLfLineBreaks(reason));
+        return intake(actor, org, env, true, withLfLineBreaks(reason), null);
     }
 
-    private Page intake(SottoIdentity actor, String org, String env, boolean submit, String reason) {
+    Open workflowSubmit(SottoIdentity actor, String org, String env, UUID key, String suppliedReason) {
+        String reason = withLfLineBreaks(suppliedReason);
+        if (!validShortText(reason)) throw new WorkflowInvalid();
+        reason = trimNote(reason);
+        Retry retry = retry(key, "submit", env, reason);
+        Open prior = replaySubmission(actor, org, retry);
+        if (prior != null) return prior;
+        try {
+            return intake(actor, org, env, true, reason, retry).open();
+        } catch (Missing missing) {
+            // A matching submission can commit before unpublication wins the publication lock.
+            Open committed = replaySubmission(actor, org, retry);
+            if (committed != null) return committed;
+            throw missing;
+        }
+    }
+
+    private Open replaySubmission(SottoIdentity actor, String org, Retry retry) {
+        var member = connections.requireMember(org, actor);
+        var policy = eligibility(actor, org, member.activeAttempt());
+        requireEligibility(policy.readHistory() && policy.submit());
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            return replay(actor, org, retry);
+        });
+    }
+
+    private Page intake(SottoIdentity actor, String org, String env, boolean submit, String reason, Retry retry) {
         if (!ConnectionApi.identifier(env)) throw new Missing();
         var check = connections.readiness(org, actor, env);
         var facts = check.facts().orElseThrow(Missing::new);
@@ -116,17 +157,26 @@ class AccessRequests {
                     FOR SHARE OF p, c
                     """, rs -> rs.next() ? rs.getString(1) : null, actor.issuer(), org, env, check.activeAttempt());
             if (label == null) throw new Missing();
-            Open open = open(target);
+            Open prior = replay(actor, org, retry);
+            Open open = prior == null ? open(target, retry != null) : prior;
             String problem = null;
             if (submit && open == null && !facts.grantPresent() && facts.reviewerAvailable()) {
                 if (validShortText(reason)) {
                     // A concurrent winner may already have closed by the time we can see it.
                     do {
-                        open = insert(target, label, reason);
+                        open = insert(target, label, reason, retry != null);
                     } while (open == null);
                 } else {
                     problem = "Use up to 500 characters of plain text for the reason.";
                 }
+            }
+            if (retry != null && prior == null) {
+                if (open == null) throw new WorkflowConflict(null);
+                long receipts = db.queryForObject("""
+                        SELECT count(*) FROM workflow_action_retries WHERE request_id = ? AND operation = 'submit'
+                        """, Long.class, open.id());
+                if (receipts >= 8) throw new WorkflowConflict(open.state());
+                remember(actor, org, retry, open);
             }
             return new Page(label, open, facts.grantPresent(), facts.reviewerAvailable(),
                     organisation.resolve("environments/" + env), organisation.resolve("members"), problem, policy.submit());
@@ -143,29 +193,29 @@ class AccessRequests {
         return text == null ? null : text.replace("\r\n", "\n").replace('\r', '\n');
     }
 
-    private Open open(Target target) {
+    private Open open(Target target, boolean workflow) {
         return db.query("""
                 SELECT id, state FROM access_requests WHERE issuer = ? AND org_id = ? AND env_id = ?
-                AND requester_id = ? AND state IN ('Pending', 'Approved') FOR SHARE
-                """, rs -> rs.next() ? new Open(rs.getObject(1, UUID.class), rs.getString(2)) : null,
+                AND requester_id = ? AND state IN ('Pending', 'Approved')
+                """ + (workflow ? "FOR UPDATE" : "FOR SHARE"), rs -> rs.next() ? new Open(rs.getObject(1, UUID.class), rs.getString(2)) : null,
                 target.issuer(), target.org(), target.env(), target.requester());
     }
 
-    private Open insert(Target target, String label, String reason) {
+    private Open insert(Target target, String label, String reason, boolean workflow) {
         UUID id = UUID.randomUUID();
         int added = db.update("""
                 INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, reason, state)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending') ON CONFLICT (issuer, org_id, env_id, requester_id)
                 WHERE state IN ('Pending', 'Approved') DO NOTHING
-                """, id, target.issuer(), target.org(), target.env(), target.requester(), label, reason == null || reason.isBlank() ? null : reason.strip());
+                """, id, target.issuer(), target.org(), target.env(), target.requester(), label, trimNote(reason));
         if (added == 0) {
             // A new statement sees the concurrent winner after its transaction commits.
-            return open(target);
+            return open(target, workflow);
         }
         db.update("""
-                INSERT INTO request_history (request_id, state, actor_id, recorded_at)
-                VALUES (?, 'Pending', ?, clock_timestamp())
-                """, id, target.requester());
+                INSERT INTO request_history (request_id, state, actor_id, recorded_at, client_source)
+                VALUES (?, 'Pending', ?, clock_timestamp(), ?)
+                """, id, target.requester(), workflow ? "workflow_api" : null);
         return new Open(id, "Pending");
     }
 
@@ -189,6 +239,18 @@ class AccessRequests {
     }
 
     boolean act(SottoIdentity actor, UUID id, Action action, String declineNote) {
+        return transition(actor, id, action, declineNote, null, null) != null;
+    }
+
+    Open workflowAct(SottoIdentity actor, UUID id, UUID key, Action action, String expectedState, String note) {
+        if (!"Pending".equals(expectedState) && !"Approved".equals(expectedState)) throw new WorkflowInvalid();
+        if (action != Action.DECLINE && note != null) throw new WorkflowInvalid();
+        String normalised = action == Action.DECLINE ? validateDeclineNote(note) : null;
+        return transition(actor, id, action, normalised, expectedState,
+                retry(key, action.name().toLowerCase(Locale.ROOT), id.toString(), expectedState, normalised));
+    }
+
+    private Open transition(SottoIdentity actor, UUID id, Action action, String note, String expectedState, Retry retry) {
         var ref = reference(actor, id);
         Member member = memberForRequest(actor, ref.org());
         boolean mine = ref.requester().equals(actor.userId());
@@ -198,6 +260,9 @@ class AccessRequests {
         requireEligibility(action == Action.WITHDRAW ? policy.withdrawOwn() : policy.review());
 
         return transaction.execute(tx -> {
+            if (retry != null) connections.lockActive(member);
+            Open prior = replay(actor, ref.org(), retry);
+            if (prior != null) return prior;
             // Reconnects invalidate the role check. Competing decisions must see the winning request state.
             String state = db.query("""
                     SELECT r.state FROM access_requests r JOIN available_organisation_connections c USING (issuer, org_id)
@@ -205,14 +270,20 @@ class AccessRequests {
                     FOR SHARE OF c FOR UPDATE OF r
                     """, rs -> rs.next() ? rs.getString(1) : null, id, member.issuer(), member.org(), ref.requester(), member.activeAttempt());
             if (state == null) throw new Missing();
-            if (!action.accepts(state)) return false;
-            String note = action == Action.DECLINE ? validateDeclineNote(declineNote) : null;
+            if (expectedState != null && !expectedState.equals(state)) throw new WorkflowConflict(state);
+            if (!action.accepts(state)) {
+                if (retry != null) throw new WorkflowConflict(state);
+                return null;
+            }
+            String declineNote = action == Action.DECLINE ? validateDeclineNote(note) : null;
             db.update("UPDATE access_requests SET state = ? WHERE id = ?", action.outcome, id);
             db.update("""
-                    INSERT INTO request_history (request_id, state, actor_id, recorded_at, decline_note)
-                    VALUES (?, ?, ?, clock_timestamp(), ?)
-                    """, id, action.outcome, actor.userId(), note);
-            return true;
+                    INSERT INTO request_history (request_id, state, actor_id, recorded_at, decline_note, client_source)
+                    VALUES (?, ?, ?, clock_timestamp(), ?, ?)
+                    """, id, action.outcome, actor.userId(), declineNote, retry == null ? null : "workflow_api");
+            var result = new Open(id, action.outcome);
+            if (retry != null) remember(actor, ref.org(), retry, result);
+            return result;
         });
     }
 
@@ -220,7 +291,50 @@ class AccessRequests {
         String note = withLfLineBreaks(supplied);
         if (note == null) return null;
         if (!validShortText(note)) throw new InvalidDeclineNote();
-        return note.isBlank() ? null : note.strip();
+        return trimNote(note);
+    }
+
+    private static String trimNote(String note) {
+        return note == null || note.isBlank() ? null : note.strip();
+    }
+
+    private static Retry retry(UUID key, String operation, String... values) {
+        if (key == null) throw new WorkflowInvalid();
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            for (String value : values) {
+                if (value != null) digest.update(value.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            return new Retry(key, operation, digest.digest());
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
+
+    private Open replay(SottoIdentity actor, String org, Retry retry) {
+        if (retry == null) return null;
+        // Hold one transaction lock for the retry key even if a concurrent use names another target.
+        db.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> null,
+                String.join("\n", "workflow-action", actor.issuer(), org, actor.userId(), retry.operation(), retry.key().toString()));
+        var receipt = db.query("""
+                SELECT request_id, result_state, payload_hash FROM workflow_action_retries
+                WHERE issuer = ? AND org_id = ? AND actor_id = ? AND operation = ? AND retry_key = ?
+                FOR SHARE
+                """, rs -> rs.next() ? new Receipt(new Open(rs.getObject(1, UUID.class), rs.getString(2)), rs.getBytes(3)) : null,
+                actor.issuer(), org, actor.userId(), retry.operation(), retry.key());
+        if (receipt == null) return null;
+        if (!Arrays.equals(retry.payloadHash(), receipt.payloadHash())) throw new WorkflowConflict(null);
+        return receipt.response();
+    }
+
+    private void remember(SottoIdentity actor, String org, Retry retry, Open result) {
+        db.update("""
+                INSERT INTO workflow_action_retries (issuer, org_id, actor_id, operation, retry_key,
+                    payload_hash, request_id, result_state)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, actor.issuer(), org, actor.userId(), retry.operation(), retry.key(), retry.payloadHash(),
+                result.id(), result.state());
     }
 
     QueuePage queue(SottoIdentity actor, String org, int page) {

@@ -13,7 +13,8 @@ import uk.co.getsotto.access.identity.SottoRegistration;
 @ConditionalOnProperty(name = {"access.workflow-api.enabled", "access.connections.enabled"}, havingValue = "true")
 public final class WorkflowDelegation {
     private static final String CLIENT_ID = "sotto-access-cli";
-    private static final String SCOPE = "workflow:read";
+    private static final String READ_SCOPE = "workflow:read";
+    private static final String ACTION_SCOPE = "workflow:act";
 
     private final SottoClient client;
     private final String issuer;
@@ -26,6 +27,14 @@ public final class WorkflowDelegation {
     }
 
     public SottoIdentity authenticate(String token) {
+        return authenticate(token, READ_SCOPE);
+    }
+
+    public SottoIdentity authenticateForAction(String token) {
+        return authenticate(token, ACTION_SCOPE);
+    }
+
+    private SottoIdentity authenticate(String token, String expectedScope) {
         if (token == null || token.isBlank()) throw new Invalid();
 
         JsonNode claims;
@@ -42,13 +51,14 @@ public final class WorkflowDelegation {
         var subject = claims.path("sub");
         var expiry = claims.path("exp");
         if (!matches(claims.path("iss"), issuer) || !matches(claims.path("aud"), audience)
-                || !matches(claims.path("client_id"), CLIENT_ID) || !matches(claims.path("scope"), SCOPE)
+                || !matches(claims.path("client_id"), CLIENT_ID)
                 || !isInteger(claims.path("version")) || claims.path("version").asLong() != 1
                 || !subject.isString() || subject.asString().isBlank()
                 || !isInteger(expiry) || expiry.asLong() <= Instant.now().getEpochSecond()) {
             throw new Invalid();
         }
 
+        if (!matches(claims.path("scope"), expectedScope)) throw new Invalid();
         return new SottoIdentity(issuer, subject.asString());
     }
 

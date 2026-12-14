@@ -78,7 +78,8 @@ class WorkflowReadIT {
                 });
             }
 
-            try (var app = start(pg, keyring(temp), "sotto_access", true, "access.workflow-api.enabled=true");
+            try (var app = start(pg, keyring(temp), "sotto_access", true, "access.workflow-api.enabled=true",
+                         "access.workflow-actions.enabled=true");
                     var setupWeb = browser(); var requesterWeb = browser();
                     var adminWeb = browser(); var ordinaryWeb = browser()) {
                 for (String admitted : List.of(org, otherOrg)) {
@@ -116,6 +117,9 @@ class WorkflowReadIT {
                 String ordinaryToken = authorise(api, ordinary);
                 String scope = "/orgs/" + org;
                 String otherScope = "/orgs/" + otherOrg;
+                assertMutationDenied(api, requesterToken, scope + "/environments/" + staging + "/requests", "{}");
+                assertMutationDenied(api, adminToken, pending.getPath() + "/actions",
+                        "{\"action\":\"approve\",\"expectedState\":\"Pending\"}");
 
                 var environments = page(read(api, requesterToken, scope + "/environments", 200), false);
                 assertThat(environments).hasSize(2);
@@ -314,6 +318,15 @@ class WorkflowReadIT {
         return HttpRequest.newBuilder(SOTTO.resolve(WORKFLOW_ISSUER + path)).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(fields));
+    }
+
+    private static void assertMutationDenied(HttpClient api, String token, String path, String body) throws Exception {
+        var request = HttpRequest.newBuilder(SETUP.resolve(WORKFLOW_API + path)).timeout(Duration.ofSeconds(10))
+                .header("Authorization", "Bearer " + token).header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var response = api.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(ProtocolFixture.JSON.readTree(response.body()).required("error").asString()).isEqualTo("invalid_token");
     }
 
     private static JsonNode read(HttpClient api, String token, String path, int status) throws Exception {

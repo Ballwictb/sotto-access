@@ -12,12 +12,16 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /** Keep workflow traffic from monopolising the upstream and database capacity shared with the browser. */
 public final class WorkflowReadBudget extends OncePerRequestFilter {
     private static final int MAX_CONCURRENT_READS = 8;
+    private static final int MAX_CONCURRENT_ACTIONS = 2;
+    private final Semaphore actions = new Semaphore(MAX_CONCURRENT_ACTIONS);
     private final Semaphore reads = new Semaphore(MAX_CONCURRENT_READS);
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (!reads.tryAcquire()) {
+        // Leave capacity for reads used to recover uncertain action responses.
+        var budget = "POST".equals(request.getMethod()) ? actions : reads;
+        if (!budget.tryAcquire()) {
             response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.getWriter().write("{\"error\":\"unavailable\"}");
@@ -26,7 +30,7 @@ public final class WorkflowReadBudget extends OncePerRequestFilter {
         try {
             chain.doFilter(request, response);
         } finally {
-            reads.release();
+            budget.release();
         }
     }
 }
