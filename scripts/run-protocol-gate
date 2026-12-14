@@ -3,13 +3,13 @@ set -euo pipefail
 
 mode=
 case ${1:-} in
-    --application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image)
+    --application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image|--workflow)
         mode=$1
         shift
         ;;
 esac
 if (( $# != 2 )); then
-    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image|--workflow] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
@@ -26,7 +26,7 @@ features=e2e-access-protocol
 callback_scheme=http
 test_class=SottoSignInIT
 if [[ -n $mode ]]; then
-    if [[ $mode == --cloud || $mode == --cloud-restore || $mode == --cloud-image ]]; then contract="$contract/cloud"; fi
+    if [[ $mode == --cloud || $mode == --cloud-restore || $mode == --cloud-image || $mode == --workflow ]]; then contract="$contract/cloud"; fi
     sotto_revision=$(cat "$contract/revision")
     features=e2e-mock-oauth
     fixture_args+=(--production-issuer)
@@ -37,6 +37,10 @@ if [[ -n $mode ]]; then
     if [[ $mode == --purge ]]; then test_class=OrganisationPurgeIT; fi
     if [[ $mode == --restore ]]; then test_class=OrganisationRestoreIT; fi
     if [[ $mode == --cloud ]]; then test_class=CloudEligibilityIT; fi
+    if [[ $mode == --workflow ]]; then
+        sotto_revision=$(cat "$access_checkout/contracts/workflow/sotto-revision")
+        test_class=WorkflowReadIT
+    fi
     if [[ $mode == --cloud-restore ]]; then
         test_class=OrganisationRestoreIT
         maven_args+=(-Dsotto.protocol.cloud-restore=true)
@@ -150,9 +154,10 @@ if [[ "$test_class" == PackagedReleaseIT || "$test_class" == PackagedCloudIT ]];
 fi
 
 server="$target_dir/debug/sotto-server"
-if [[ "$test_class" == CloudEligibilityIT || "$test_class" == PackagedCloudIT ]]; then
+if [[ "$test_class" == CloudEligibilityIT || "$test_class" == PackagedCloudIT || "$test_class" == WorkflowReadIT ]]; then
     server="$scratch_dir/connection-server"
     cp scripts/run-cloud-issuer-fixture "$server"
+    if [[ $mode == --workflow ]]; then touch "$scratch_dir/workflow-api"; fi
     ln -s "$target_dir/debug/sotto-server" "$scratch_dir/sotto-server"
     maven_args+=("-Dsotto.protocol.cloud-fixture=$scratch_dir")
 elif [[ "$test_class" == OrganisationConnectionsIT || "$test_class" == EnvironmentCatalogueIT || "$test_class" == OrganisationPurgeIT || "$test_class" == OrganisationRestoreIT || "$test_class" == PackagedReleaseIT ]]; then

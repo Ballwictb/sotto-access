@@ -1,5 +1,7 @@
 package uk.co.getsotto.access.sotto;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
@@ -10,10 +12,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -45,7 +53,7 @@ class SottoClientTest {
         when(reply.body()).thenReturn(body.getBytes(StandardCharsets.UTF_8));
         when(reply.headers()).thenReturn(HttpHeaders.of(code == null ? Map.of() : Map.of("X-Sotto-Error-Code", List.of(code)),
                 (name, value) -> true));
-        when(http.send(any(), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<byte[]>>any())).thenReturn(reply);
+        when(http.<byte[]>sendAsync(any(), any())).thenReturn(CompletableFuture.completedFuture(reply));
     }
 
     record Outcome(String status) {}
@@ -57,7 +65,7 @@ class SottoClientTest {
             assertThat(client.signedGet("orgs/team-1/connection-status", Outcome.class).status()).isEqualTo("purged");
         }
         var requests = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http, times(2)).send(requests.capture(), any());
+        verify(http, times(2)).sendAsync(requests.capture(), any());
         var first = requests.getAllValues().getFirst();
         assertThat(first.uri().toString()).isEqualTo("https://sotto.test/integrations/access/v1/orgs/team-1/connection-status");
         assertThat(first.headers().firstValue("Content-Digest")).isEmpty();
@@ -76,7 +84,7 @@ class SottoClientTest {
                     assertThat(f.code()).isEqualTo("not_found");
                 });
         var request = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http).send(request.capture(), any());
+        verify(http).sendAsync(request.capture(), any());
         assertThat(request.getValue().uri().getPath()).isEqualTo("/integrations/access/v1/orgs/team-1/members/alice");
         assertThat(request.getValue().headers().firstValue("Authorization")).contains("Bearer sac_test");
         assertThat(request.getValue().headers().firstValue("Cookie")).isEmpty();
@@ -127,7 +135,7 @@ class SottoClientTest {
         respond(200, export, null);
         assertThat(api.eligibility("team", "test", "alice")).isEqualTo(new ConnectionApi.Eligibility(false, false, true, true));
         var request = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http).send(request.capture(), any());
+        verify(http).sendAsync(request.capture(), any());
         assertThat(request.getValue().uri().getPath()).isEqualTo("/integrations/access/v1/orgs/team/members/alice/eligibility");
         assertThat(request.getValue().headers().firstValue("Authorization")).contains("Bearer test");
         assertThat(request.getValue().headers().firstValue("Cookie")).isEmpty();
@@ -161,7 +169,7 @@ class SottoClientTest {
         respond(200, ready, null);
         assertThat(api.readiness("team", "test", "alice", "env")).contains(new ConnectionApi.Readiness(true, false, false));
         var requests = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http).send(requests.capture(), any());
+        verify(http).sendAsync(requests.capture(), any());
         assertThat(requests.getValue().uri().getPath()).isEqualTo("/integrations/access/v1/orgs/team/environments/env/members/alice/readiness");
         assertThat(requests.getValue().headers().firstValue("Authorization")).contains("Bearer test");
         for (String invalid : List.of(ready.replace("true", "false"), ready.replace("false", "\"false\""),
@@ -173,7 +181,8 @@ class SottoClientTest {
         assertThat(api.readiness("team", "test", "alice", "env")).isEmpty();
         respond(404, "", null);
         assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOf(SottoClient.Failure.class);
-        when(http.send(any(), any())).thenThrow(new HttpTimeoutException("timeout"));
+        when(http.<byte[]>sendAsync(any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new HttpTimeoutException("timeout")));
         assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOfSatisfying(SottoClient.Failure.class,
                 f -> assertThat(f.kind()).isEqualTo(SottoClient.Kind.TIMEOUT));
     }
@@ -185,7 +194,7 @@ class SottoClientTest {
         respond(200, granted, null);
         assertThat(api.grantStatus("team", "test", "env", "alice")).isEqualTo(ConnectionApi.GrantStatus.GRANTED);
         var request = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http).send(request.capture(), any());
+        verify(http).sendAsync(request.capture(), any());
         assertThat(request.getValue().uri().getPath())
                 .isEqualTo("/integrations/access/v1/orgs/team/environments/env/members/alice/grant-status");
         respond(200, "{\"member\":true,\"grant_present\":false}", null);
@@ -202,6 +211,46 @@ class SottoClientTest {
     }
 
     @Test
+    void timesOutWhenMetadataResponseHeadersArriveButTheBodyStalls() throws Exception {
+        var bodyStarted = new CountDownLatch(1);
+        var finishBody = new CountDownLatch(1);
+        var route = "/integrations/access/v1/orgs/team-1/connection-status";
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(route, exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 100);
+                exchange.getResponseBody().write('{');
+                exchange.getResponseBody().flush();
+                bodyStarted.countDown();
+                finishBody.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try (var loopback = HttpClient.newHttpClient(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + route);
+            when(http.<byte[]>sendAsync(any(), any())).thenAnswer(call -> {
+                HttpRequest signed = call.getArgument(0);
+                var request = HttpRequest.newBuilder(uri).timeout(signed.timeout().orElseThrow()).GET().build();
+                return loopback.sendAsync(request, call.getArgument(1));
+            });
+            var attempt = executor.submit(() -> client.signedGet("orgs/team-1/connection-status", Outcome.class));
+            try {
+                assertThat(bodyStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> attempt.get(12, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class)
+                        .cause().isInstanceOfSatisfying(SottoClient.Failure.class,
+                                failure -> assertThat(failure.kind()).isEqualTo(SottoClient.Kind.TIMEOUT));
+            } finally {
+                finishBody.countDown();
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void preservesFailureSemanticsAndOmitsUpstreamBodies() throws Exception {
         for (var entry : Map.of(401, SottoClient.Kind.UNAUTHENTICATED, 403, SottoClient.Kind.FORBIDDEN,
                 409, SottoClient.Kind.CONFLICT, 429, SottoClient.Kind.RATE_LIMITED, 503, SottoClient.Kind.UNAVAILABLE,
@@ -213,8 +262,16 @@ class SottoClientTest {
                         assertThat(f.getMessage()).doesNotContain("private body", "example");
                     });
         }
-        when(http.send(any(), any())).thenThrow(new HttpTimeoutException("timeout"));
+        when(http.<byte[]>sendAsync(any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new HttpTimeoutException("timeout")));
         assertThatThrownBy(() -> client.scopedGet(credential, "members/alice", Outcome.class))
                 .isInstanceOfSatisfying(SottoClient.Failure.class, f -> assertThat(f.kind()).isEqualTo(SottoClient.Kind.TIMEOUT));
+        when(http.<byte[]>sendAsync(any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new IOException("private transport details")));
+        assertThatThrownBy(() -> client.scopedGet(credential, "members/alice", Outcome.class))
+                .isInstanceOfSatisfying(SottoClient.Failure.class, failure -> {
+                    assertThat(failure.kind()).isEqualTo(SottoClient.Kind.UNAVAILABLE);
+                    assertThat(failure).hasNoCause().hasMessageNotContaining("private transport details");
+                });
     }
 }

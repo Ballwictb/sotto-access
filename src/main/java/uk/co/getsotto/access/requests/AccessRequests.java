@@ -1,6 +1,8 @@
 package uk.co.getsotto.access.requests;
 
 import java.net.URI;
+import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -53,6 +55,7 @@ class AccessRequests {
                     event.state().equals(Action.APPROVE.outcome) || event.state().equals(Action.DECLINE.outcome));
         }
     }
+    record Position(Instant submittedAt, UUID id) {}
     record QueueEntry(UUID id, String label, String requester, Instant submittedAt, Instant approvedAt) {}
     record QueuePage(List<QueueEntry> entries, boolean hasNext, boolean reviewAllowed) {}
     record OwnEntry(UUID id, String label, String environment, String state, Instant submittedAt) {}
@@ -229,12 +232,22 @@ class AccessRequests {
     }
 
     private QueuePage queue(SottoIdentity actor, String org, int page, String state) {
+        return queue(actor, org, page, state, null, false);
+    }
+
+    QueuePage workflowQueue(SottoIdentity actor, String org, Position after, boolean awaitingGrant) {
+        return queue(actor, org, 1, awaitingGrant ? Action.APPROVE.outcome : "Pending", after, true);
+    }
+
+    private QueuePage queue(SottoIdentity actor, String org, int page, String state, Position after, boolean workflow) {
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("Reviewer role required");
         var policy = eligibility(actor, org, member.activeAttempt());
         requireEligibility(policy.readHistory());
         final int pageSize = 12;
-        var rows = db.query("""
+        var parameters = pageParameters(after, page, pageSize, member.issuer(), member.org(), member.activeAttempt(),
+                state, actor.userId());
+        var sql = """
                 SELECT r.id, r.label, r.requester_id, submission.recorded_at,
                        CASE WHEN r.state = 'Approved' THEN (
                            SELECT recorded_at FROM request_history WHERE request_id = r.id AND state = 'Approved'
@@ -244,21 +257,33 @@ class AccessRequests {
                 JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
                 WHERE
                 """ + ORGANISATION_SCOPE + " AND r.state = ? AND " + OTHER_REQUEST + "\n" + """
+                """ + seek(after, ">") + """
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
-                """, (rs, i) -> {
+                """;
+        var rows = readPage(member, workflow, () -> db.query(sql, (rs, i) -> {
                     var approval = rs.getTimestamp(5);
                     return new QueueEntry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                             rs.getTimestamp(4).toInstant(), approval == null ? null : approval.toInstant());
                 },
-                member.issuer(), member.org(), member.activeAttempt(), state, actor.userId(), pageSize + 1, (page - 1L) * pageSize);
+                parameters));
         return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize, policy.review());
     }
 
     OwnPage ownRequests(SottoIdentity actor, String org, int page, boolean completed) {
+        return ownRequests(actor, org, page, completed, null, false);
+    }
+
+    OwnPage workflowOwnRequests(SottoIdentity actor, String org, Position after, boolean completed) {
+        return ownRequests(actor, org, 1, completed, after, true);
+    }
+
+    private OwnPage ownRequests(SottoIdentity actor, String org, int page, boolean completed, Position after, boolean workflow) {
         Member member = connections.requireMember(org, actor);
         requireEligibility(eligibility(actor, org, member.activeAttempt()).readHistory());
         final int pageSize = 12;
-        var rows = db.query("""
+        var parameters = pageParameters(after, page, pageSize, member.issuer(), member.org(), member.activeAttempt(),
+                actor.userId(), completed);
+        var sql = """
                 SELECT r.id, r.label, r.env_id, r.state, submission.recorded_at
                 """ + SCOPED_REQUESTS + """
                 JOIN LATERAL (
@@ -267,12 +292,36 @@ class AccessRequests {
                 WHERE
                 """ + ORGANISATION_SCOPE + " AND " + OWN_REQUEST
                 + " AND (" + OPEN_REQUEST + ") <> ?\n" + """
+                """ + seek(after, "<") + """
                 ORDER BY submission.recorded_at DESC, r.id DESC LIMIT ? OFFSET ?
-                """, (rs, i) -> new OwnEntry(rs.getObject(1, UUID.class), rs.getString(2),
+                """;
+        var rows = readPage(member, workflow, () -> db.query(sql, (rs, i) -> new OwnEntry(rs.getObject(1, UUID.class), rs.getString(2),
                         rs.getString(3), rs.getString(4), rs.getTimestamp(5).toInstant()),
-                member.issuer(), member.org(), member.activeAttempt(), actor.userId(), completed,
-                pageSize + 1, (page - 1L) * pageSize);
+                parameters));
         return new OwnPage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize);
+    }
+
+    private static String seek(Position after, String comparison) {
+        return after == null ? "" : " AND (submission.recorded_at, r.id) " + comparison + " (?, ?)\n";
+    }
+
+    private static Object[] pageParameters(Position after, int page, int size, Object... scope) {
+        var parameters = new ArrayList<>(List.of(scope));
+        if (after != null) {
+            parameters.add(Timestamp.from(after.submittedAt()));
+            parameters.add(after.id());
+        }
+        parameters.add(size + 1);
+        parameters.add((page - 1L) * size);
+        return parameters.toArray();
+    }
+
+    private <T> T readPage(Member member, boolean workflow, java.util.function.Supplier<T> query) {
+        if (!workflow) return query.get();
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            return query.get();
+        });
     }
 
     Dashboard dashboard(SottoIdentity actor, String org) {

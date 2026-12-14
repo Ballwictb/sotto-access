@@ -18,6 +18,10 @@ import uk.co.getsotto.access.sotto.SottoClient.Failure;
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 public class EnvironmentCatalogue {
     private static final int PAGE_SIZE = 12;
+    private static final String SCOPED_PUBLICATIONS = """
+            FROM environment_publications JOIN available_organisation_connections USING (issuer, org_id)
+            WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
+            """;
     private final OrganisationConnections connections;
     private final JdbcTemplate db;
 
@@ -32,6 +36,8 @@ public class EnvironmentCatalogue {
     public record Environment(String id, String label) {}
     public record Page(List<Environment> entries, boolean canPublish, boolean canRelabel, boolean canUnpublish,
                        boolean hasNext, boolean reviewer) {}
+    public record WorkflowPage(List<Environment> entries, String nextLabel, String nextId) {}
+    private record WorkflowRow(Environment environment, String sortLabel) {}
     private record Management(boolean publish, boolean relabel, boolean unpublish) {
         private static final Management NONE = new Management(false, false, false);
         private static final Management SELF_HOSTED = new Management(true, true, true);
@@ -68,24 +74,48 @@ public class EnvironmentCatalogue {
         Member member = connections.requireMember(org, actor);
         validatePage(page);
         if (search.indexOf(0) >= 0) throw new InvalidInput(Input.SEARCH, "Enter a valid environment search term.");
-        var rows = db.query("""
-                SELECT env_id, label FROM environment_publications JOIN available_organisation_connections USING (issuer, org_id)
-                WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
+        var rows = db.query("SELECT env_id, label " + SCOPED_PUBLICATIONS + """
                     AND strpos(lower(label), lower(?)) > 0
                 ORDER BY lower(label), env_id LIMIT ? OFFSET ?
                 """, (rs, index) -> new Environment(rs.getString(1), rs.getString(2)),
                 member.issuer(), member.org(), member.activeAttempt(), search, PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
-        var visible = new ArrayList<Environment>();
-        for (Environment environment : rows.stream().limit(PAGE_SIZE).toList()) {
-            if (member.scope().ownsEnvironment(environment.id())) visible.add(environment);
-        }
+        var visible = ownedEnvironments(member, rows.stream().limit(PAGE_SIZE).toList());
         Management management = visibleManagement(actor, member);
         // Ownership and policy checks can outlive a purge or rotation.
         return transaction.execute(tx -> {
             connections.lockActive(member);
-            return new Page(List.copyOf(visible), management.publish(), management.relabel(), management.unpublish(),
+            return new Page(visible, management.publish(), management.relabel(), management.unpublish(),
                     rows.size() > PAGE_SIZE, member.scope().role().isAdminOrOwner());
         });
+    }
+
+    public WorkflowPage workflowPage(SottoIdentity actor, String org, String afterLabel, String afterId)
+            throws Failure {
+        if ((afterLabel == null) != (afterId == null)) {
+            throw new IllegalArgumentException("Both catalogue sort keys must be supplied together.");
+        }
+        Member member = connections.requireMember(org, actor);
+        var rows = db.query("SELECT env_id, label, lower(label) " + SCOPED_PUBLICATIONS + """
+                    AND (CAST(? AS text) IS NULL OR (lower(label), env_id) > (?, ?))
+                ORDER BY lower(label), env_id LIMIT ?
+                """, (rs, index) -> new WorkflowRow(new Environment(rs.getString(1), rs.getString(2)), rs.getString(3)),
+                member.issuer(), member.org(), member.activeAttempt(), afterLabel, afterLabel, afterId, PAGE_SIZE + 1);
+        var scanned = rows.stream().limit(PAGE_SIZE).map(WorkflowRow::environment).toList();
+        var visible = ownedEnvironments(member, scanned);
+        WorkflowRow lastScanned = rows.size() > PAGE_SIZE ? rows.get(PAGE_SIZE - 1) : null;
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            return new WorkflowPage(visible, lastScanned == null ? null : lastScanned.sortLabel(),
+                    lastScanned == null ? null : lastScanned.environment().id());
+        });
+    }
+
+    private static List<Environment> ownedEnvironments(Member member, List<Environment> scanned) throws Failure {
+        var visible = new ArrayList<Environment>();
+        for (Environment environment : scanned) {
+            if (member.scope().ownsEnvironment(environment.id())) visible.add(environment);
+        }
+        return List.copyOf(visible);
     }
 
     String publish(SottoIdentity actor, String org, String suppliedEnvironment, String suppliedLabel) throws Failure {

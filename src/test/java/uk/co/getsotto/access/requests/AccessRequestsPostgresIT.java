@@ -364,6 +364,26 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void workflowCursorContinuesAfterItsAnchorIsDeleted() {
+        Instant date = Instant.parse("2026-10-01T12:00:00Z");
+        for (int i = 0; i < 13; i++) datedRequest("Declined", date);
+        db.update("UPDATE access_requests SET requester_id = ? WHERE issuer = ? AND org_id = ?",
+                actor.userId(), actor.issuer(), org);
+        var browserFirst = requests.ownRequests(actor, org, 1, true);
+        var browserSecond = requests.ownRequests(actor, org, 2, true);
+        var first = requests.workflowOwnRequests(actor, org, null, true);
+        assertThat(first).isEqualTo(browserFirst);
+        assertThat(first.hasNext()).isTrue();
+        var last = first.entries().getLast();
+        db.update("DELETE FROM access_requests WHERE id = ?", last.id());
+
+        var continued = requests.workflowOwnRequests(actor, org,
+                new AccessRequests.Position(last.submittedAt(), last.id()), true);
+        assertThat(continued).isEqualTo(browserSecond);
+        assertThat(continued.entries()).hasSize(1);
+    }
+
+    @Test
     void completedPagesKeepStableOrderWhenSubmissionTimesAndLabelsTie() {
         Instant now = Instant.parse("2026-10-01T12:00:00Z");
         Instant recent = now.minus(Duration.ofDays(30));

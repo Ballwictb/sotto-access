@@ -1,0 +1,226 @@
+openapi: 3.1.0
+info:
+  title: Sotto Access workflow API
+  version: 1.0.0
+  description: |
+    Opt-in read API. Obtain an Access-audience workflow:read token from the configured Sotto issuer.
+    Access checks the token and current workflow permissions on every read.
+servers:
+  - url: /api/workflow/v1
+security:
+  - delegation: []
+paths:
+  /orgs/{org}/environments:
+    get:
+      operationId: listEnvironments
+      summary: List requestable environments
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of currently visible published environments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentPage'
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorised' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /orgs/{org}/my-requests:
+    get:
+      operationId: listMyRequests
+      summary: List the current requester's open or completed requests
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/Cursor'
+        - in: query
+          name: state
+          schema: { type: string, enum: [open, completed], default: open }
+      responses:
+        '200':
+          description: A page of the caller's requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnRequestPage'
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorised' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /orgs/{org}/reviews:
+    get:
+      operationId: listReviews
+      summary: List pending decisions or approvals awaiting a grant
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/Cursor'
+        - in: query
+          name: state
+          schema: { type: string, enum: [pending, awaiting-grant], default: pending }
+      responses:
+        '200':
+          description: A page of review work, excluding the caller's own requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewPage'
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorised' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /requests/{id}:
+    get:
+      operationId: getRequestHistory
+      summary: Read the history of a request visible to the caller
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The request and its retained events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/History'
+        '401': { $ref: '#/components/responses/Unauthorised' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+components:
+  securitySchemes:
+    delegation:
+      type: http
+      scheme: bearer
+      description: An opaque read delegation issued by Sotto for this Access deployment.
+  parameters:
+    Organisation:
+      name: org
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 1024 }
+      description: Copy nextCursor from this organisation, collection and state. Continue even if items is empty.
+  responses:
+    Invalid:
+      description: Invalid organisation identifier, state or cursor
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: invalid_request }
+    Unauthorised:
+      description: Missing, expired, revoked or invalid delegation
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, const: Bearer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: invalid_token }
+    Forbidden:
+      description: The organisation is disconnected or the caller lacks current access
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: forbidden }
+    Missing:
+      description: Request missing or concealed from the caller
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: not_found }
+    Unavailable:
+      description: The issuer, workflow policy or data is temporarily unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: unavailable }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Continuation:
+      type: [string, 'null']
+      maxLength: 1024
+    EnvironmentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        nextCursor: { $ref: '#/components/schemas/Continuation' }
+        items:
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            required: [id, label]
+            properties:
+              id: { type: string }
+              label: { type: string }
+      example:
+        items: [{ id: env-dev, label: Development }]
+        nextCursor: null
+    OwnRequestPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        nextCursor: { $ref: '#/components/schemas/Continuation' }
+        items:
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            required: [id, label, environment, state, submittedAt]
+            properties:
+              id: { type: string, format: uuid }
+              label: { type: string }
+              environment: { type: string }
+              state: { type: string }
+              submittedAt: { type: string, format: date-time }
+    ReviewPage:
+      type: object
+      required: [items, nextCursor, reviewAllowed]
+      properties:
+        nextCursor: { $ref: '#/components/schemas/Continuation' }
+        reviewAllowed: { type: boolean }
+        items:
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            required: [id, label, requester, submittedAt, approvedAt]
+            properties:
+              id: { type: string, format: uuid }
+              label: { type: string }
+              requester: { type: string }
+              submittedAt: { type: string, format: date-time }
+              approvedAt: { type: [string, 'null'], format: date-time }
+    History:
+      type: object
+      required: [id, organisation, environment, label, requester, reason, state, events]
+      properties:
+        id: { type: string, format: uuid }
+        organisation: { type: string }
+        environment: { type: string }
+        label: { type: string }
+        requester: { type: string }
+        reason: { type: [string, 'null'] }
+        state: { type: string }
+        events:
+          type: array
+          items:
+            type: object
+            required: [state, actor, at, closureReason, declineNote]
+            properties:
+              state: { type: string }
+              actor: { type: [string, 'null'] }
+              at: { type: string, format: date-time }
+              closureReason: { type: [string, 'null'] }
+              declineNote: { type: [string, 'null'] }
