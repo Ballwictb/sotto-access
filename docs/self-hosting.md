@@ -4,16 +4,22 @@ Use one Access container, its own PostgreSQL 16 database and an HTTPS hostname s
 
 ## Choose a compatible pair
 
-The first Access candidate is 0.1.0, paired for rehearsal with Sotto's v0.12.0 release preparation at `50a45a74c138933aaa862f5265ac21b8b4e1efeb`. The canonical OpenAPI file at that commit has SHA256 `e2b65d53b324ec1e32464d12d726676cbf0cd46b1a29486dcd105d7341485327`. Support for the released pair requires the published Sotto tag, signed contract and both upstream container images. [Sotto release preparation](https://github.com/getsotto/sotto/pull/932)
+| Access build | Sotto issuer | Workflow available |
+| --- | --- | --- |
+| [v0.1.0](https://github.com/getsotto/sotto-access/releases/tag/v0.1.0) | [v0.12.0](https://github.com/getsotto/sotto/releases/tag/v0.12.0) | Requests, reviews, published catalogue, asynchronous grant observation and guarded restore. |
+| v0.2.0 candidate | [v0.12.0](https://github.com/getsotto/sotto/releases/tag/v0.12.0) | The same issuer contract supports My requests, the organisation dashboard, opt-in in-app notices and the awaiting grant digest. |
+| Managed Cloud pilot | Cloud contract pinned in `contracts/sotto/cloud/revision` | Cloud eligibility, pilot admission and Cloud catalogue permissions require the newer issuer contract and separate pilot configuration. |
 
-For a rehearsal, build the candidate from this checkout with JDK 25.
+The self-hosted issuer pin is `50a45a74c138933aaa862f5265ac21b8b4e1efeb`. The contract SHA-256 is `e2b65d53b324ec1e32464d12d726676cbf0cd46b1a29486dcd105d7341485327`. The release workflow checks the signed contract and both upstream container manifests.
+
+Build a local candidate with JDK 25.
 
 ```sh
 ./mvnw clean verify
-docker build --tag sotto-access:0.1.0-candidate .
+docker build --tag sotto-access:0.2.0-candidate .
 ```
 
-For a published pair, use the three immutable GHCR references recorded in the Access release workflow summary. Set the Sotto production Compose `server.image` and `caddy.image` to the recorded server and web digests. Set `ACCESS_IMAGE` to the Access digest. The versioned Access image name is `ghcr.io/getsotto/sotto-access:v0.1.0`. Keep the prior references with your backup. [Release qualification](protocol-gate.md#qualify-the-packaged-pair)
+For installation, use the three immutable GHCR references recorded with the published Access release. Set the Sotto Compose `server.image` and `caddy.image` to the recorded server and web digests, and `ACCESS_IMAGE` to the Access digest. Keep the prior references with your backup. [Release qualification](protocol-gate.md#qualify-the-packaged-pair)
 
 ## Register the deployment
 
@@ -77,7 +83,7 @@ Create a private env file outside the checkout, for example `/srv/sotto-access/a
 
 | Variable | Value |
 | --- | --- |
-| `ACCESS_IMAGE` | Qualified image by digest, or `sotto-access:0.1.0-candidate` in a rehearsal |
+| `ACCESS_IMAGE` | Qualified image by digest, or `sotto-access:0.2.0-candidate` in a rehearsal |
 | `SOTTO_ORIGIN` | Public HTTPS origin such as `https://sotto.example.org`, without a trailing slash |
 | `ACCESS_HOST` | Access hostname such as `access.example.org` |
 | `ACCESS_CLIENT_ID` | Exact client ID registered on Sotto |
@@ -102,7 +108,9 @@ A member submits a request, a different admin reviews it and an owner or admin w
 
 ## Upgrade and recover
 
-Record the current image digests, issuer registration, history retention and mounted key IDs. Take a verified backup before starting a schema upgrade. Keep the existing Compose project, database volume and keyring. Stop the old Access instance, change `ACCESS_IMAGE` in its env file, then start the new image. Startup runs Flyway as the restricted role.
+The v0.1.0 image uses schema 10. The candidate applies migrations 11 and 12 for notification preferences and grant reminder evidence. Existing requests, history, publications and connection credentials carry forward. Everyone begins with notifications off and can opt in separately for each organisation.
+
+Before cutover, record the installed image digests, issuer registration, history retention and mounted key IDs. Stop all Access instances and take a verified schema 10 backup. Retain the matching keyring and deployment keypair. Keep the existing Compose project and database volume for the upgrade. Change `ACCESS_IMAGE` in the env file, then start the candidate. Startup runs Flyway as the restricted role.
 
 ```sh
 docker compose --env-file /srv/sotto-access/access.env -f deploy/compose.yaml stop access
@@ -111,7 +119,9 @@ docker compose --env-file /srv/sotto-access/access.env -f deploy/compose.yaml up
 curl --fail https://access.example.org/actuator/health
 ```
 
-Sign back in and reopen a known pending request and a reviewed request. Verify the decision history, connection status and catalogue from the original organisation. For recovery after migration, keep Access offline and restore into a fresh database with the guarded import and a compatible build. Set `ACCESS_DATABASE` to that database. Restore verification needs the matching credential keys, deployment key and an authoritative Sotto issuer. [Backup and restore runbook](backup-restore.md)
+Sign back in and reopen a known pending request and a reviewed request. Verify the decision history, connection status and catalogue from the original organisation.
+
+To return to v0.1.0 after schema advancement, keep the upgraded database isolated. Import the verified pre-upgrade archive into a fresh recovery database with the restore guard. Set `ACCESS_DATABASE` to that database and start the prior Access image with the matching keys and authoritative Sotto issuer. Use the retained references for the Sotto server and web images. Reconcile requests or decisions recorded after the archive before resuming normal operation. [Backup and restore runbook](backup-restore.md#import-with-the-restore-guard)
 
 | Symptom | Check |
 | --- | --- |

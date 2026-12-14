@@ -164,22 +164,15 @@ After a restart the survivor loses all 257 expired requests and keeps its recent
 Build the candidate Access image as in the [installation guide](self-hosting.md#choose-a-compatible-pair). With that exact Maven build still in `target`, check the shipped Compose definition, JAR and runtime user.
 
 ```sh
-export ACCESS_IMAGE=sotto-access:0.1.0-candidate
+export ACCESS_IMAGE=sotto-access:0.2.0-candidate
 scripts/check-release-image
 ```
 
-For the first upgrade baseline, stage the Access build from merged revision `6d016fed5db49341fb3460065e31a6a9354feb44` (schema 8) in the same Java 25 runtime. This is a source baseline from before restore verification. It predates the first published Access image.
+Use the published v0.1.0 image as the populated schema 10 baseline. Keep its immutable reference in the qualification evidence.
 
 ```sh
-prior=$(mktemp -d)
-git worktree add --detach "$prior/source" 6d016fed5db49341fb3460065e31a6a9354feb44
-(cd "$prior/source" && ./mvnw -DskipTests package)
-mkdir -p "$prior/image/target"
-cp Dockerfile LICENSE NOTICE "$prior/image/"
-cp "$prior/source"/target/sotto-access-*.jar "$prior/image/target/"
-export ACCESS_PREVIOUS_IMAGE=sotto-access:preview-v8
-docker build --tag "$ACCESS_PREVIOUS_IMAGE" "$prior/image"
-git worktree remove "$prior/source"
+export ACCESS_PREVIOUS_IMAGE=ghcr.io/getsotto/sotto-access@sha256:faa8d9fa6d22cffe8b9f0da3bd77c796fde078076f42c857c7b3c3b9939718c3
+docker pull "$ACCESS_PREVIOUS_IMAGE"
 ```
 
 Check out Sotto at the revision in `contracts/sotto/revision`. Run the following modes from the Access checkout with Docker running. The release gate starts Caddy with the shipped Access proxy directive, registers its TLS callback on the fixture issuer and routes browser requests through that edge. GitHub sign in and encrypted grant payloads use disposable fixture data. The grant request goes to the real Sotto API. Sotto’s own browser suite unlocks the vault, appoints a reviewer and shares the key between separate accounts. Run its workflow navigation scenario to exercise client side encryption. [Sotto browser verification](https://github.com/getsotto/sotto/blob/50a45a74c138933aaa862f5265ac21b8b4e1efeb/web/e2e/workflow-navigation.spec.ts)
@@ -193,8 +186,8 @@ done
 
 | Check | Evidence |
 | --- | --- |
-| Fresh install and upgrade | The candidate starts on an empty database and reaches schema 10. A second run starts on schema 8 and upgrades to schema 10. Both replace the first container with the candidate using the same database and keyring. |
-| Requests and review | A member submits, an admin without the key reviews and the environment creator grants. Pending, approved and declined history survive replacement. The worker distinguishes a grant after approval from a grant before review. An owner of another connected organisation cannot read the private request. |
+| Fresh install and upgrade | The candidate starts on an empty database and reaches schema 12. A second run starts on published v0.1.0 at schema 10 and upgrades to schema 12. Both replace the first container with the candidate using the same database and keyring. The upgrade also restores a pre-upgrade archive into a fresh guarded database and reopens its history with v0.1.0. |
+| Requests and review | A member submits, an admin without the key reviews and the environment creator grants. Pending, approved and declined history survive replacement. Members can withdraw after the upgrade, and the dashboard matches the retained requests. The fresh run exercises the opted-in digest. The upgrade run pauses the digest while preserving the in-app inbox. The worker distinguishes a grant after approval from a grant before review. An owner of another connected organisation cannot read the private request. |
 | Lifecycle and isolation | The connections, catalogue, purge and restore modes exercise interrupted rotation, disconnect, unavailable status, retention and guarded recovery. The default Maven suite checks restricted database privileges. |
 | Published upstream | With GitHub CLI access, cosign, jq and Docker Buildx installed, run `scripts/verify-sotto-release`. It checks the stable Sotto release, tag revision, signed schema bytes and both Linux architectures for the server and web images. Keep the two returned digests with the Access image digest. |
 

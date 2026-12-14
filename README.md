@@ -34,7 +34,7 @@ curl --fail http://localhost:8080/actuator/health
 
 The Compose service uses development credentials and keeps its database in a named volume. Use `docker compose stop postgres` to stop it and retain the data.
 
-The build produces an executable Spring Boot JAR. Run it with `java -jar target/sotto-access-0.1.0.jar` and the same datasource variables.
+The build produces an executable Spring Boot JAR. Run it with `java -jar target/sotto-access-0.2.0.jar` and the same datasource variables.
 
 See [the contribution guide](CONTRIBUTING.md) for test conventions and [database setup](docs/database.md) for a separate Access role and database on an existing PostgreSQL server.
 
@@ -234,6 +234,10 @@ Restore Access into a fresh database with the guarded import. Each organisation
 stays unavailable until Access checks its status with Sotto and removes expired
 history. The self hosted recovery procedure supports backups up to 30 days old.
 [Backup and restore runbook](docs/backup-restore.md)
+
+## Organisation dashboard
+
+Open **Organisation dashboard** from the catalogue to see your pending requests and approvals awaiting a grant. Owners and admins who can review also see their review queue totals and recent request activity. **Grant confirmed** records an observed Sotto grant in request history.
 
 ## Request notifications
 

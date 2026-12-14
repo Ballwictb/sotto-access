@@ -13,7 +13,7 @@
 
     <groupId>uk.co.getsotto</groupId>
     <artifactId>sotto-access</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <name>Sotto Access</name>
     <description>Environment access requests and review for Sotto</description>
 
