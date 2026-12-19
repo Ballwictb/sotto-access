@@ -133,7 +133,8 @@ class ConnectionSetupViewTest {
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", receipt));
         var earlier = mvc.perform(get(receipt).session(session))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(earlier).contains("Retry setup");
+        assertThat(earlier).contains("Retry setup",
+        "<title>Organisation connection · team · Sotto Access</title>");
 
         for (int i = 1; i <= 8; i++) {
             var code = CODE + "-" + i;
