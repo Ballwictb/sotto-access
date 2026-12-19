@@ -3,7 +3,11 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Organisation connection · Sotto Access</title>
+    <title th:text="${org != null
+        ? 'Organisation connection · ' + org + ' · Sotto Access'
+        : 'Organisation connection · Sotto Access'}">
+        Organisation connection · Sotto Access
+    </title>
     <link rel="stylesheet" href="/css/access.css">
 </head>
 <body>
